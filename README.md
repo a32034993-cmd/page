@@ -29,6 +29,22 @@ Open `chronos_flow_v2_executive_edition.html` from an HTTPS site or a local web 
 
 Cloud sync is opt-in. A user must sign in and enable sync before app state is uploaded. Firestore rules restrict each account to its own current-state document and reject payloads larger than 700,000 characters.
 
+## Lumina Focus Studio cloud setup
+
+`lumina_focus_studio.html` uses the registered Web App in the Firebase project above. Google sign-in is handled by Firebase Authentication. When the user enables sync, Lumina stores one private state document at `users/{uid}/luminaFocus/current`; the personal Gemini API key is excluded. Firestore rules allow only that user to read or update their document.
+
+The default AI mode calls the authenticated `generateAI` callable in `functions/index.js`. The function limits each signed-in account to 10 requests per minute and reads the Gemini API key from Cloud Secret Manager. Set the key as a Cloud Functions secret, then deploy the rules and function:
+
+```sh
+firebase login
+firebase functions:secrets:set GEMINI_API_KEY --project project-2081971449067615714
+firebase deploy --only firestore:rules,functions --project project-2081971449067615714
+```
+
+Enable Google in Firebase Console under Authentication → Sign-in method, and add the production website host to Authorized domains. Cloud Functions deployment requires the Firebase project to use the Blaze plan.
+
+The GitHub Pages workflow at `.github/workflows/deploy-pages.yml` publishes `lumina_focus_studio.html` as the site’s `index.html` whenever changes reach the `main` branch. Add this folder to a GitHub repository, push to `main`, and enable GitHub Pages with GitHub Actions as its source.
+
 ## Technology
 
 Vanilla HTML, CSS, and JavaScript with Firebase's modular Web SDK loaded from Google's CDN. No build step is required.

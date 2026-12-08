@@ -5,6 +5,10 @@ rules_version = '2';
 //   payload: string, required, serialized Chronos Flow state, maximum 700,000
 //            characters. Contains preferences, events, tasks, and scratchpad.
 //   updatedAt: timestamp, required, set by the server with serverTimestamp().
+// users/{uid}/luminaFocus/current
+//   payload: string, required, serialized Lumina Focus Studio sessions,
+//            preferences, memo, and glimmer count; maximum 700,000 characters.
+//   updatedAt: timestamp, required, set by the server with serverTimestamp().
 //
 // Each signed-in user may read and write only their own single state document.
 // The payload is opaque to rules, so the rules constrain its type and size;
@@ -52,9 +56,32 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    // Lumina Focus Studio private sync document.
+    // Fields: payload (JSON string, <= 700,000 characters), updatedAt (server timestamp).
+    match /users/{uid}/luminaFocus/{documentId} {
+      function isValidLuminaState(data) {
+        return data.keys().hasAll(['payload', 'updatedAt']) &&
+          data.keys().hasOnly(['payload', 'updatedAt']) &&
+          data.payload is string &&
+          data.payload.size() <= 700000 &&
+          data.updatedAt == request.time;
+      }
+
+      allow get: if isOwner(uid) && documentId == 'current';
+      allow list: if false;
+      allow create: if isOwner(uid) &&
+        documentId == 'current' &&
+        uidUnchanged() &&
+        isValidLuminaState(request.resource.data);
+      allow update: if isOwner(uid) &&
+        documentId == 'current' &&
+        uidNotModified() &&
+        isValidLuminaState(request.resource.data);
+      allow delete: if false;
+    }
+
     match /{document=**} {
       allow read, write: if false;
     }
   }
 }
-
