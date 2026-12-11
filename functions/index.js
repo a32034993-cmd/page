@@ -53,9 +53,12 @@ exports.generateAI = onCall({
 
   let response;
   try {
-    response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`, {
+    response = await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': apiKey
+      },
       signal: AbortSignal.timeout(50000),
       body: JSON.stringify({
         contents: [{ parts: [{ text: promptText }] }],
@@ -92,3 +95,4 @@ exports.generateAI = onCall({
 
   return { text, model: 'gemini-2.5-flash' };
 });
+
