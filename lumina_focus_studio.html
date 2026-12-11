@@ -465,6 +465,7 @@
                             <div id="firstAidLoading" class="hidden py-3 text-center text-xs text-[var(--accent)] animate-pulse">正在為您調配靜心引導...</div>
                             <!-- 結果與可編輯採用區 -->
                             <div id="firstAidResult" class="hidden space-y-2.5 pt-2 border-t border-[var(--border-hairline)]">
+                                <p id="firstAidSource" class="text-[10px] text-[var(--text-muted)]"></p>
                                 <p id="firstAidComfort" class="text-xs leading-relaxed text-[var(--text-secondary)]"></p>
                                 <div class="space-y-1">
                                     <label class="text-[11px] text-[var(--text-muted)]">60 秒極小行動（可自行修改後一鍵套用為此刻目標）：</label>
@@ -722,6 +723,7 @@
 
                 <div class="space-y-2">
                     <textarea id="aiWeeklyMemo" rows="4" placeholder="點擊上方按鈕生成 AI 深度週報，您也可以直接在此編修並保存為本週行動備忘..." class="luxury-input w-full p-4 rounded-2xl text-xs sm:text-sm leading-relaxed resize-y"></textarea>
+                    <p id="weeklyReviewSource" class="text-[10px] text-[var(--text-muted)]" aria-live="polite">尚未生成復盤。</p>
                     <div class="flex items-center justify-between">
                         <span id="memoSavedTime" class="text-[11px] text-[var(--text-muted)]"></span>
                         <button onclick="saveWeeklyMemo()" class="btn-ghost px-4 py-1.5 rounded-full text-xs font-medium border-[var(--border-strong)] text-[var(--accent)]">採用並保存備忘</button>
@@ -1456,16 +1458,16 @@
             btn.innerHTML = '<span>✦</span><span>請 AI 拆解專注計畫</span>';
 
             let parsed = null;
+            let usedFallback = false;
             if (res.ok) {
                 try {
                     parsed = JSON.parse(res.text.replace(/```json|```/g, '').trim());
-                    document.getElementById('aiPlannerSourceTag').textContent = res.source;
                 } catch (e) {}
             }
 
             if (!parsed || !Array.isArray(parsed.steps) || parsed.steps.length === 0) {
                 // 無縫智慧降級
-                document.getElementById('aiPlannerSourceTag').textContent = '智慧模擬';
+                usedFallback = true;
                 const recipeKey = mood === '有點疲憊' ? 'fireplace' : mood === '精力充沛' ? 'deepAlpha' : mood === '嚴重拖延' ? 'morningSea' : 'rainStudy';
                 const roundCount = totalMin <= 30 ? 2 : totalMin <= 60 ? 3 : 4;
                 const baseMin = Math.floor(totalMin / roundCount);
@@ -1485,6 +1487,10 @@
                     }))
                 };
             }
+
+            document.getElementById('aiPlannerSourceTag').textContent = !usedFallback
+                ? res.source
+                : `智慧模擬（${res.ok ? 'AI 回應格式無效' : 'AI 未連線'}）`;
 
             plannerDraft = {
                 recipeKey: SOUND_RECIPES[parsed.recipeKey] ? parsed.recipeKey : 'rainStudy',
@@ -1597,10 +1603,12 @@
             document.getElementById('firstAidLoading').classList.add('hidden');
 
             let parsed = null;
+            let usedFallback = false;
             if (res.ok) {
                 try { parsed = JSON.parse(res.text.replace(/```json|```/g, '').trim()); } catch (e) {}
             }
             if (!parsed || !parsed.microAction) {
+                usedFallback = true;
                 const fallbacks = {
                     blank:  { comfort: '空白只是大腦在熱機，先不求完美，寫出醜陋的第一句就好。', microAction: '只寫下三個關鍵字或一個標題' },
                     phone:  { comfort: '想滑手機是正常的逃避反射，先和自己約定只專注這三分鐘。', microAction: '把手機翻面放遠離手邊，深呼吸三次' },
@@ -1610,6 +1618,10 @@
                 parsed = fallbacks[reasonKey];
             }
 
+            const source = !usedFallback
+                ? 'Gemini AI 回覆'
+                : `智慧模擬（${res.error || 'AI 未連線或回應格式無效'}）`;
+            document.getElementById('firstAidSource').textContent = `內容來源：${source}`;
             document.getElementById('firstAidComfort').textContent = parsed.comfort;
             document.getElementById('firstAidActionInput').value = parsed.microAction;
             document.getElementById('firstAidResult').classList.remove('hidden');
@@ -1641,14 +1653,18 @@
             btn.innerHTML = '<span>✦</span><span>產生 AI 深度復盤</span>';
 
             let text = '';
-            if (res.ok && res.text) {
+            if (res.ok && res.text?.trim()) {
                 text = res.text.trim();
+                document.getElementById('weeklyReviewSource').textContent = `內容來源：${res.source}`;
             } else {
                 text = `這週您累積了 ${stats.weekHours} 小時的靜光時刻，連續專注達 ${stats.streak} 天，完整完成率為 ${stats.completionRate}%。數據顯示「${stats.bestSlotName}」是您最容易進入深度心流的黃金時段（累計 ${stats.bestSlotMins} 分鐘）。建議下週將最具挑戰性的核心任務優先排在${stats.bestSlotName}，並於精神較低落時善用 15 分鐘短促啟動降低阻力。`;
+                document.getElementById('weeklyReviewSource').textContent = `內容來源：智慧模擬（Gemini 未連線：${res.error || '未取得 AI 回覆'}）`;
             }
 
             document.getElementById('aiWeeklyMemo').value = text;
-            showToast('AI 深度週報已生成，您可以編修後保存');
+            showToast(res.ok && res.text?.trim()
+                ? 'AI 深度復盤已生成，您可以編修後保存'
+                : 'Gemini 未連線，已產生智慧模擬復盤（非 AI 回覆）');
         };
 
         window.saveWeeklyMemo = function() {
