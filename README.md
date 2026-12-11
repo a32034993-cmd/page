@@ -26,6 +26,8 @@ Open `chronos_flow_v2_executive_edition.html` from an HTTPS site or a local web 
 - User state path: `users/{uid}/appState/current`
 - Security rules: [`firestore.rules`](firestore.rules)
 - Firebase CLI project/config files: [`firebase.json`](firebase.json), [`.firebaserc`](.firebaserc)
+- Production site: <https://a32034993-cmd.github.io/page/>
+- Authorized domain host: `a32034993-cmd.github.io` (Firebase uses the host only, without `/page/`).
 
 Cloud sync is opt-in. A user must sign in and enable sync before app state is uploaded. Firestore rules restrict each account to its own current-state document and reject payloads larger than 700,000 characters.
 
@@ -33,18 +35,33 @@ Cloud sync is opt-in. A user must sign in and enable sync before app state is up
 
 `lumina_focus_studio.html` uses the registered Web App in the Firebase project above. Google sign-in is handled by Firebase Authentication. When the user enables sync, Lumina stores one private state document at `users/{uid}/luminaFocus/current`; the personal Gemini API key is excluded. Firestore rules allow only that user to read or update their document.
 
-The default AI mode calls the authenticated `generateAI` callable in `functions/index.js`. The function limits each signed-in account to 10 requests per minute and reads the Gemini API key from Cloud Secret Manager. Set the key as a Cloud Functions secret, then deploy the rules and function:
+The default AI mode calls the authenticated `generateAI` callable in `functions/index.js`. The function limits each signed-in account to 10 requests per minute and reads the Gemini API key from Cloud Secret Manager. This Gemini key is separate from the Firebase Web App `apiKey`: create it in [Google AI Studio](https://aistudio.google.com/app/apikey), then store it in Firebase Secret Manager. Do not commit it, place it in HTML, or send it in chat.
+
+The GitHub Pages workflow only publishes the HTML site; it does not deploy Cloud Functions. Set the key as a Cloud Functions secret, then deploy the function:
 
 ```sh
 firebase login
 firebase functions:secrets:set GEMINI_API_KEY --project project-2081971449067615714
-firebase deploy --only firestore:rules,functions --project project-2081971449067615714
+firebase deploy --only functions --project project-2081971449067615714
+firebase functions:list --project project-2081971449067615714
 ```
 
-Enable Google in Firebase Console under Authentication → Sign-in method, and add the production website host to Authorized domains. Cloud Functions deployment requires the Firebase project to use the Blaze plan.
+The deploy command must list `generateAI` in `firebase functions:list`. Cloud Functions deployment requires the Firebase project to use the Blaze plan. Keep `GEMINI_API_KEY` in Secret Manager; never put it in this repository or GitHub Actions variables.
 
-The GitHub Pages workflow at `.github/workflows/deploy-pages.yml` publishes `lumina_focus_studio.html` as the site’s `index.html` whenever changes reach the `main` branch. Add this folder to a GitHub repository, push to `main`, and enable GitHub Pages with GitHub Actions as its source.
+### Deploying the Firebase backend with GitHub Actions
+
+`.github/workflows/deploy-firebase-functions.yml` can deploy Functions when backend files change or when run manually. Before using it, configure Google Cloud Workload Identity Federation restricted to `a32034993-cmd/page`, and add these repository Actions variables:
+
+- `GCP_WIF_PROVIDER`: the full Workload Identity Provider resource name.
+- `GCP_FIREBASE_DEPLOYER`: the deploy service account email.
+
+The deploy service account needs permission to deploy Cloud Functions and act as the function runtime service account. Create the `GEMINI_API_KEY` secret in Firebase/Cloud Secret Manager once before the first deployment. The workflow never reads or stores the key in GitHub.
+
+After deployment, open the production site, sign in with Google, and use **AI 後端與設定 → 測試連線**. A successful result must say `Firebase Cloud Function`; a simulated result means the backend is still unavailable.
+
+The GitHub Pages workflow at `.github/workflows/deploy-pages.yml` publishes `lumina_focus_studio.html` as the site's `index.html` whenever changes reach the `main` branch. GitHub Pages and Firebase Functions deploy separately.
 
 ## Technology
 
 Vanilla HTML, CSS, and JavaScript with Firebase's modular Web SDK loaded from Google's CDN. No build step is required.
+
