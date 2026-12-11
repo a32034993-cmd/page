@@ -753,48 +753,44 @@
                     <span id="cloudSyncStatus" class="text-xs text-[var(--text-muted)]" aria-live="polite">登入後可啟用雲端同步</span>
                     <span id="firebaseStatus" class="text-xs text-[var(--text-muted)]" aria-live="polite">尚未設定 Firebase</span>
                 </div>
-                <p class="text-[11px] leading-relaxed text-[var(--text-muted)]">雲端同步需在 Firebase Authentication 啟用 Google，並將網站網域加入 Authorized domains。AI 後端會在登入後使用 Firebase Cloud Functions；不登入時仍可使用本機功能與智慧模擬。</p>
+            <p class="text-[11px] leading-relaxed text-[var(--text-muted)]">Google 登入只用於 Firestore 雲端同步。Gemini 使用你自行提供的 API Key，保存在此瀏覽器，不會上傳或同步。</p>
             </div>
             <!-- AI 後端連線模式 -->
             <div class="glass-panel rounded-[28px] p-6 space-y-5">
                 <div class="flex flex-wrap items-center justify-between gap-2">
                     <div>
                         <h2 class="font-serif-luxury text-base font-medium">AI 後端連線設定</h2>
-                        <p class="text-xs text-[var(--text-secondary)] mt-0.5">支援內建 Gemini、自訂後端 Proxy URL 或個人 API Key，無回應時自動降級智慧模擬</p>
+                        <p class="text-xs text-[var(--text-secondary)] mt-0.5">使用自己的 Gemini API Key，直接從此瀏覽器連線；無回應時會清楚提示並顯示模擬內容</p>
                     </div>
                     <button id="btnTestAI" onclick="testAIConnection()" class="btn-accent px-4 py-1.5 rounded-full text-xs font-medium">測試連線</button>
                 </div>
 
-                <!-- 三模式選擇 -->
-                <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                    <button onclick="setAIMode('builtin')" data-ai-mode="builtin" class="ai-mode-btn p-3.5 rounded-2xl text-left border transition-all">
-                        <div class="text-xs font-medium">內建 Gemini AI</div>
-                        <div class="text-[11px] text-[var(--text-muted)] mt-1">Google 登入後透過 Firebase Cloud Functions 安全呼叫</div>
+                <!-- AI 連線模式 -->
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <button onclick="setAIMode('personal')" data-ai-mode="personal" class="ai-mode-btn p-3.5 rounded-2xl text-left border transition-all">
+                        <div class="text-xs font-medium">Gemini API Key（本機）</div>
+                        <div class="text-[11px] text-[var(--text-muted)] mt-1">不需付費伺服器；金鑰只存在這個瀏覽器</div>
                     </button>
                     <button onclick="setAIMode('proxy')" data-ai-mode="proxy" class="ai-mode-btn p-3.5 rounded-2xl text-left border transition-all">
                         <div class="text-xs font-medium">自訂後端 Proxy URL</div>
-                        <div class="text-[11px] text-[var(--text-muted)] mt-1">串接 Firebase Cloud Function</div>
-                    </button>
-                    <button onclick="setAIMode('personal')" data-ai-mode="personal" class="ai-mode-btn p-3.5 rounded-2xl text-left border transition-all">
-                        <div class="text-xs font-medium">個人 Gemini API Key</div>
-                        <div class="text-[11px] text-[var(--text-muted)] mt-1">僅存於本機瀏覽器，不上傳公開庫</div>
+                        <div class="text-[11px] text-[var(--text-muted)] mt-1">使用你自己的代理服務</div>
                     </button>
                 </div>
 
                 <!-- Proxy URL 輸入 -->
                 <div id="aiProxyBox" class="hidden space-y-1.5">
-                    <label class="text-xs text-[var(--text-secondary)]">後端代理網址（Cloud Function / Worker URL）</label>
-                    <input type="url" id="aiProxyUrlInput" placeholder="https://us-central1-your-project.cloudfunctions.net/geminiProxy" oninput="saveAISettings()" class="luxury-input w-full px-3.5 py-2.5 rounded-xl text-xs">
+                    <label class="text-xs text-[var(--text-secondary)]">自訂後端代理網址</label>
+                    <input type="url" id="aiProxyUrlInput" placeholder="https://your-proxy.example/api/generate" oninput="saveAISettings()" class="luxury-input w-full px-3.5 py-2.5 rounded-xl text-xs">
                 </div>
 
                 <!-- 個人 API Key 輸入 -->
                 <div id="aiKeyBox" class="hidden space-y-1.5">
-                    <label class="text-xs text-[var(--text-secondary)]">個人 Gemini API Key（儲存在瀏覽器 localStorage）</label>
+                    <label class="text-xs text-[var(--text-secondary)]">Gemini API Key（只存在這個瀏覽器，不會同步到 Firestore）</label>
                     <input type="password" id="aiPersonalKeyInput" placeholder="貼上 AIza... 開頭的 Gemini API Key" oninput="saveAISettings()" class="luxury-input w-full px-3.5 py-2.5 rounded-xl text-xs">
                 </div>
 
                 <!-- 連線測試結果 -->
-                <div id="aiTestStatus" class="hidden px-4 py-2.5 rounded-xl text-xs glass-subtle"></div>
+    <div id="aiTestStatus" class="hidden px-4 py-2.5 rounded-xl text-xs glass-subtle" role="status" aria-live="polite"></div>
             </div>
 
             <!-- 提醒與資料管理 -->
@@ -895,7 +891,6 @@
         import { initializeApp, getApps } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js';
         import { getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged, setPersistence, browserLocalPersistence } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js';
         import { getFirestore, doc, getDoc, setDoc, onSnapshot, serverTimestamp } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js';
-        import { getFunctions, httpsCallable } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-functions.js';
 
         const firebaseConfig = {
             apiKey: 'AIzaSyCeJDQ9XbhfKD8_6r1PQgNIaetX3eVY5xA',
@@ -903,15 +898,13 @@
             projectId: 'project-2081971449067615714',
             storageBucket: 'project-2081971449067615714.firebasestorage.app',
             messagingSenderId: '593295243458',
-            appId: '1:593295243458:web:ffc517e99fd9c4a6be235b',
-            measurementId: 'G-ZSVMM7PFJ9'
+            appId: '1:593295243458:web:e4f3dc72ac824d0fbe235b',
+            measurementId: 'G-3Q9ZN1L8C1'
         };
         const FIREBASE_APP_NAME = 'lumina-focus-studio';
         const app = getApps().find(item => item.name === FIREBASE_APP_NAME) || initializeApp(firebaseConfig, FIREBASE_APP_NAME);
         const firebaseAuth = getAuth(app);
         const db = getFirestore(app, '(default)');
-        const functions = getFunctions(app, 'asia-east1');
-        const generateAI = httpsCallable(functions, 'generateAI', { timeout: 60000 });
         let currentUser = null;
         let syncEnabled = false;
         let stopCloudListener = null;
@@ -1039,7 +1032,7 @@
                 const messages = {
                     'auth/popup-blocked': '瀏覽器封鎖了登入視窗，請允許彈出視窗後重試',
                     'auth/popup-closed-by-user': '登入視窗已關閉，尚未完成登入',
-                    'auth/unauthorized-domain': '此網站網域尚未加入 Firebase Authentication 的 Authorized domains',
+                    'auth/unauthorized-domain': `此網站網域（${location.hostname}）尚未加入 Firebase Authentication 的 Authorized domains`,
                     'auth/operation-not-allowed': 'Firebase Console 尚未啟用 Google 登入提供者',
                     'auth/invalid-api-key': 'Firebase API Key 無效，請檢查 Web App 設定'
                 };
@@ -1055,11 +1048,6 @@
                 await signOut(firebaseAuth);
             }
             catch (error) { firebaseStatus(`登出失敗：${error.message}`, true); }
-        };
-        window.callFirebaseAI = async function(promptText, expectJson = false) {
-            if (!currentUser) throw new Error('請先使用 Google 登入，才能呼叫 Firebase AI 後端');
-            const result = await generateAI({ promptText, expectJson });
-            return result.data;
         };
         window.LuminaCloudSync = { queue: queueCloudSave };
         setPersistence(firebaseAuth, browserLocalPersistence).catch(error => firebaseStatus(`無法保存登入狀態：${error.message}`, true));
@@ -1138,7 +1126,7 @@
             masterVol: 80,
             muted: false,
             mixer: { rain: 0, fireplace: 0, brown: 0, waves: 0, breeze: 0, alpha: 0 },
-            aiMode: 'builtin', // 'builtin' | 'proxy' | 'personal'
+            aiMode: 'personal', // 'proxy' | 'personal'
             aiProxyUrl: '',
             aiPersonalKey: ''
         };
@@ -1376,28 +1364,26 @@
         }
 
         // =====================================================================
-        // 3. Gemini AI 統一服務層 (內建 / Proxy / 個人 Key + 無縫智慧降級)
+        // 3. Gemini AI 統一服務層 (個人 Key / Proxy + 清楚標示的模擬降級)
         // =====================================================================
         async function callGeminiAI(promptText, expectJson = false) {
-            if (prefs.aiMode === 'builtin') {
-                try {
-                    const result = await window.callFirebaseAI(promptText, expectJson);
-                    return { ok: true, text: result.text, source: 'Firebase Cloud Function' };
-                } catch (err) {
-                    return { ok: false, error: err.message || 'Firebase AI function failed' };
-                }
-            }
             const payload = {
                 contents: [{ parts: [{ text: promptText }] }],
                 generationConfig: expectJson ? { responseMimeType: 'application/json' } : {}
             };
 
             let url = '';
-            if (prefs.aiMode === 'proxy' && prefs.aiProxyUrl.trim()) {
+            const headers = { 'Content-Type': 'application/json' };
+            if (prefs.aiMode === 'proxy') {
                 url = prefs.aiProxyUrl.trim();
+                if (!url) return { ok: false, error: '請先填入自訂後端 Proxy URL' };
             } else {
-                const key = prefs.aiMode === 'personal' ? prefs.aiPersonalKey.trim() : '';
-                url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${key}`;
+                url = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent';
+                if (prefs.aiMode === 'personal') {
+                    const key = prefs.aiPersonalKey.trim();
+                    if (!key) return { ok: false, error: '請先填入個人 Gemini API Key' };
+                    headers['x-goog-api-key'] = key;
+                }
             }
 
             // 指數退避重試 (1s, 2s)
@@ -1406,10 +1392,15 @@
                 try {
                     const res = await fetch(url, {
                         method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
+                        headers,
                         body: JSON.stringify(payload)
                     });
-                    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                    if (!res.ok) {
+                        const failure = await res.json().catch(() => ({}));
+                        const message = failure?.error?.message || `HTTP ${res.status}`;
+                        if (res.status < 500 && res.status !== 429) return { ok: false, error: message };
+                        throw new Error(message);
+                    }
                     const data = await res.json();
                     const text = data?.candidates?.[0]?.content?.parts?.[0]?.text || data?.text;
                     if (!text) throw new Error('Empty AI response');
@@ -1657,7 +1648,7 @@
             if (res.ok) {
                 box.innerHTML = `<span class="text-emerald-400">✓ 連線成功（${res.source}）</span>：${escapeHtml(res.text.slice(0, 40))}`;
             } else {
-                box.innerHTML = `<span class="text-[var(--accent)]">✦ 目前處於離線／智慧模擬降級模式</span>（原因：${escapeHtml(res.error)}），所有 AI 功能仍可順暢體驗。`;
+                box.innerHTML = `<span class="text-[var(--accent)]">⚠ Gemini API 未連線，本次顯示模擬內容。</span><br>原因：${escapeHtml(res.error)}`;
             }
         };
 
@@ -2428,7 +2419,10 @@
         function bootstrap() {
             try {
                 const savedPrefs = JSON.parse(localStorage.getItem(STORAGE_KEYS.PREFS) || 'null');
-                if (savedPrefs) prefs = { ...prefs, ...savedPrefs, mixer: { ...prefs.mixer, ...(savedPrefs.mixer || {}) } };
+                if (savedPrefs) {
+                    if (savedPrefs.aiMode === 'builtin') savedPrefs.aiMode = 'personal';
+                    prefs = { ...prefs, ...savedPrefs, mixer: { ...prefs.mixer, ...(savedPrefs.mixer || {}) } };
+                }
             } catch (e) {}
 
             try {
@@ -2473,3 +2467,4 @@
     </script>
 </body>
 </html>
+
