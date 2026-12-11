@@ -35,9 +35,18 @@ Cloud sync is opt-in. A user must sign in and enable sync before app state is up
 
 `lumina_focus_studio.html` uses the registered Web App in the Firebase project above. Google sign-in is used for optional Firestore sync. When the user enables sync, Lumina stores one private state document at `users/{uid}/luminaFocus/current`; the personal Gemini API key is excluded. Firestore rules allow only that user to read or update their document.
 
-The default AI mode uses the user's Gemini API key directly from their browser. Enter it under **AI 後端與設定 → Gemini API Key（本機）**. The key stays in that browser's local storage, is excluded from Firestore sync, and is sent to Google in the `x-goog-api-key` request header. Each browser that wants AI needs its own key. This mode does not deploy Cloud Functions or require Firebase Blaze billing. Gemini API quotas and pricing depend on the user's Google AI Studio project.
+The default AI mode is the authenticated `generateAI` Firebase callable in `functions/index.js`. It requires Google sign-in, limits each account to 10 requests per minute, and reads `GEMINI_API_KEY` from Cloud Secret Manager. The Gemini key is never sent to the browser or stored in this repository. The optional personal-key mode stores a key only in that browser and sends it directly to Google's API; the optional proxy mode uses a URL you provide.
 
-The Firebase `functions/` code is an optional server-side prototype and is not used by the published site. Deploying it requires a Firebase Blaze plan; no Functions deployment is needed for the browser-key mode.
+Before the built-in AI can respond, set the `GEMINI_API_KEY` Functions secret and deploy the function. Functions deployment requires a Firebase Blaze plan:
+
+```sh
+firebase login
+firebase functions:secrets:set GEMINI_API_KEY --project project-2081971449067615714
+firebase deploy --only functions --project project-2081971449067615714
+firebase functions:list --project project-2081971449067615714
+```
+
+The deploy command must list `generateAI`. Do not put the secret in HTML, GitHub variables, or chat. The optional `.github/workflows/deploy-firebase-functions.yml` workflow also supports deployment using Google Cloud Workload Identity Federation; configure `GCP_WIF_PROVIDER` and `GCP_FIREBASE_DEPLOYER` as repository variables first.
 
 The GitHub Pages workflow at `.github/workflows/deploy-pages.yml` publishes `lumina_focus_studio.html` as the site's `index.html` whenever changes reach the `main` branch.
 
