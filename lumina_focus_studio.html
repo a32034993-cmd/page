@@ -794,7 +794,7 @@
                 </div>
 
                 <!-- 連線測試結果 -->
-                <div id="aiTestStatus" class="hidden px-4 py-2.5 rounded-xl text-xs glass-subtle"></div>
+    <div id="aiTestStatus" class="hidden px-4 py-2.5 rounded-xl text-xs glass-subtle" role="status" aria-live="polite"></div>
             </div>
 
             <!-- 提醒與資料管理 -->
@@ -1039,7 +1039,7 @@
                 const messages = {
                     'auth/popup-blocked': '瀏覽器封鎖了登入視窗，請允許彈出視窗後重試',
                     'auth/popup-closed-by-user': '登入視窗已關閉，尚未完成登入',
-                    'auth/unauthorized-domain': '此網站網域尚未加入 Firebase Authentication 的 Authorized domains',
+                    'auth/unauthorized-domain': `此網站網域（${location.hostname}）尚未加入 Firebase Authentication 的 Authorized domains`,
                     'auth/operation-not-allowed': 'Firebase Console 尚未啟用 Google 登入提供者',
                     'auth/invalid-api-key': 'Firebase API Key 無效，請檢查 Web App 設定'
                 };
@@ -1384,7 +1384,8 @@
                     const result = await window.callFirebaseAI(promptText, expectJson);
                     return { ok: true, text: result.text, source: 'Firebase Cloud Function' };
                 } catch (err) {
-                    return { ok: false, error: err.message || 'Firebase AI function failed' };
+                    const details = [err.code, err.message || 'Firebase AI function failed'].filter(Boolean).join(': ');
+                    return { ok: false, error: details };
                 }
             }
             const payload = {
@@ -1393,11 +1394,17 @@
             };
 
             let url = '';
-            if (prefs.aiMode === 'proxy' && prefs.aiProxyUrl.trim()) {
+            const headers = { 'Content-Type': 'application/json' };
+            if (prefs.aiMode === 'proxy') {
                 url = prefs.aiProxyUrl.trim();
+                if (!url) return { ok: false, error: '請先填入自訂後端 Proxy URL' };
             } else {
-                const key = prefs.aiMode === 'personal' ? prefs.aiPersonalKey.trim() : '';
-                url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${key}`;
+                url = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent';
+                if (prefs.aiMode === 'personal') {
+                    const key = prefs.aiPersonalKey.trim();
+                    if (!key) return { ok: false, error: '請先填入個人 Gemini API Key' };
+                    headers['x-goog-api-key'] = key;
+                }
             }
 
             // 指數退避重試 (1s, 2s)
@@ -1406,7 +1413,7 @@
                 try {
                     const res = await fetch(url, {
                         method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
+                        headers,
                         body: JSON.stringify(payload)
                     });
                     if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -1657,7 +1664,7 @@
             if (res.ok) {
                 box.innerHTML = `<span class="text-emerald-400">✓ 連線成功（${res.source}）</span>：${escapeHtml(res.text.slice(0, 40))}`;
             } else {
-                box.innerHTML = `<span class="text-[var(--accent)]">✦ 目前處於離線／智慧模擬降級模式</span>（原因：${escapeHtml(res.error)}），所有 AI 功能仍可順暢體驗。`;
+                box.innerHTML = `<span class="text-[var(--accent)]">⚠ 真實 AI 後端未連線，本次使用智慧模擬內容。</span><br>原因：${escapeHtml(res.error)}`;
             }
         };
 
@@ -2473,3 +2480,4 @@
     </script>
 </body>
 </html>
+
