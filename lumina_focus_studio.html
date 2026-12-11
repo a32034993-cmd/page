@@ -753,20 +753,24 @@
                     <span id="cloudSyncStatus" class="text-xs text-[var(--text-muted)]" aria-live="polite">登入後可啟用雲端同步</span>
                     <span id="firebaseStatus" class="text-xs text-[var(--text-muted)]" aria-live="polite">尚未設定 Firebase</span>
                 </div>
-            <p class="text-[11px] leading-relaxed text-[var(--text-muted)]">Google 登入只用於 Firestore 雲端同步。Gemini 使用你自行提供的 API Key，保存在此瀏覽器，不會上傳或同步。</p>
+            <p class="text-[11px] leading-relaxed text-[var(--text-muted)]">Google 登入用於私人 Firestore 同步與內建 AI。內建 AI 會透過 Firebase Cloud Functions 使用伺服器端金鑰；個人 API Key 模式仍只存於此瀏覽器。</p>
             </div>
             <!-- AI 後端連線模式 -->
             <div class="glass-panel rounded-[28px] p-6 space-y-5">
                 <div class="flex flex-wrap items-center justify-between gap-2">
                     <div>
                         <h2 class="font-serif-luxury text-base font-medium">AI 後端連線設定</h2>
-                        <p class="text-xs text-[var(--text-secondary)] mt-0.5">使用自己的 Gemini API Key，直接從此瀏覽器連線；無回應時會清楚提示並顯示模擬內容</p>
+                        <p class="text-xs text-[var(--text-secondary)] mt-0.5">預設透過 Firebase Cloud Functions 安全呼叫 Gemini；需先使用 Google 登入</p>
                     </div>
                     <button id="btnTestAI" onclick="testAIConnection()" class="btn-accent px-4 py-1.5 rounded-full text-xs font-medium">測試連線</button>
                 </div>
 
                 <!-- AI 連線模式 -->
-                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    <button onclick="setAIMode('builtin')" data-ai-mode="builtin" class="ai-mode-btn p-3.5 rounded-2xl text-left border transition-all">
+                        <div class="text-xs font-medium">內建 Gemini AI</div>
+                        <div class="text-[11px] text-[var(--text-muted)] mt-1">Google 登入後經 Firebase Cloud Functions 呼叫</div>
+                    </button>
                     <button onclick="setAIMode('personal')" data-ai-mode="personal" class="ai-mode-btn p-3.5 rounded-2xl text-left border transition-all">
                         <div class="text-xs font-medium">Gemini API Key（本機）</div>
                         <div class="text-[11px] text-[var(--text-muted)] mt-1">不需付費伺服器；金鑰只存在這個瀏覽器</div>
@@ -891,6 +895,7 @@
         import { initializeApp, getApps } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js';
         import { getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged, setPersistence, browserLocalPersistence } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js';
         import { getFirestore, doc, getDoc, setDoc, onSnapshot, serverTimestamp } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js';
+        import { getFunctions, httpsCallable } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-functions.js';
 
         const firebaseConfig = {
             apiKey: 'AIzaSyCeJDQ9XbhfKD8_6r1PQgNIaetX3eVY5xA',
@@ -905,6 +910,8 @@
         const app = getApps().find(item => item.name === FIREBASE_APP_NAME) || initializeApp(firebaseConfig, FIREBASE_APP_NAME);
         const firebaseAuth = getAuth(app);
         const db = getFirestore(app, '(default)');
+        const functions = getFunctions(app, 'asia-east1');
+        const generateAI = httpsCallable(functions, 'generateAI', { timeout: 60000 });
         let currentUser = null;
         let syncEnabled = false;
         let stopCloudListener = null;
@@ -1039,6 +1046,11 @@
                 firebaseStatus(messages[error.code] || `Google 登入失敗：${error.message}`, true);
             }
         };
+        window.callFirebaseAI = async function(promptText, expectJson = false) {
+            if (!currentUser) throw new Error('請先使用 Google 登入，才能呼叫 Firebase AI 後端');
+            const result = await generateAI({ promptText, expectJson });
+            return result.data;
+        };
         window.disconnectGoogleAccount = async function() {
             try {
                 if (syncEnabled) {
@@ -1126,7 +1138,7 @@
             masterVol: 80,
             muted: false,
             mixer: { rain: 0, fireplace: 0, brown: 0, waves: 0, breeze: 0, alpha: 0 },
-            aiMode: 'personal', // 'proxy' | 'personal'
+            aiMode: 'builtin', // 'builtin' | 'proxy' | 'personal'
             aiProxyUrl: '',
             aiPersonalKey: ''
         };
@@ -1364,9 +1376,18 @@
         }
 
         // =====================================================================
-        // 3. Gemini AI 統一服務層 (個人 Key / Proxy + 清楚標示的模擬降級)
+        // 3. Gemini AI 統一服務層 (Firebase 後端 / 個人 Key / Proxy + 清楚標示的模擬降級)
         // =====================================================================
         async function callGeminiAI(promptText, expectJson = false) {
+            if (prefs.aiMode === 'builtin') {
+                try {
+                    const result = await window.callFirebaseAI(promptText, expectJson);
+                    return { ok: true, text: result.text, source: 'Firebase Cloud Function' };
+                } catch (err) {
+                    return { ok: false, error: [err.code, err.message || 'Firebase AI function failed'].filter(Boolean).join(': ') };
+                }
+            }
+
             const payload = {
                 contents: [{ parts: [{ text: promptText }] }],
                 generationConfig: expectJson ? { responseMimeType: 'application/json' } : {}
@@ -2420,7 +2441,9 @@
             try {
                 const savedPrefs = JSON.parse(localStorage.getItem(STORAGE_KEYS.PREFS) || 'null');
                 if (savedPrefs) {
-                    if (savedPrefs.aiMode === 'builtin') savedPrefs.aiMode = 'personal';
+                    if (savedPrefs.aiMode === 'personal' && !savedPrefs.aiPersonalKey && !savedPrefs.aiProxyUrl) {
+                        savedPrefs.aiMode = 'builtin';
+                    }
                     prefs = { ...prefs, ...savedPrefs, mixer: { ...prefs.mixer, ...(savedPrefs.mixer || {}) } };
                 }
             } catch (e) {}
