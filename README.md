@@ -1,4 +1,4 @@
-# Chronos Flow
+# Lumina Focus Studio and Chronos Flow
 
 Chronos Flow is a personal schedule and task workspace for turning a busy day into a clear, workable plan. It helps users see where their time is going, decide what matters next, reserve focus time, and finish the day with a concise progress summary.
 
@@ -26,25 +26,22 @@ Open `chronos_flow_v2_executive_edition.html` from an HTTPS site or a local web 
 - User state path: `users/{uid}/appState/current`
 - Security rules: [`firestore.rules`](firestore.rules)
 - Firebase CLI project/config files: [`firebase.json`](firebase.json), [`.firebaserc`](.firebaserc)
+- Production site: <https://a32034993-cmd.github.io/page/>
+- Authorized domain host: `a32034993-cmd.github.io` (Firebase uses the host only, without `/page/`).
 
 Cloud sync is opt-in. A user must sign in and enable sync before app state is uploaded. Firestore rules restrict each account to its own current-state document and reject payloads larger than 700,000 characters.
 
-## Lumina Focus Studio cloud setup
+## Lumina Focus Studio AI and cloud setup
 
-`lumina_focus_studio.html` uses the registered Web App in the Firebase project above. Google sign-in is handled by Firebase Authentication. When the user enables sync, Lumina stores one private state document at `users/{uid}/luminaFocus/current`; the personal Gemini API key is excluded. Firestore rules allow only that user to read or update their document.
+`lumina_focus_studio.html` uses the registered Web App in the Firebase project above. Google sign-in is used for optional Firestore sync. When the user enables sync, Lumina stores one private state document at `users/{uid}/luminaFocus/current`; the personal Gemini API key is excluded. Firestore rules allow only that user to read or update their document.
 
-The default AI mode calls the authenticated `generateAI` callable in `functions/index.js`. The function limits each signed-in account to 10 requests per minute and reads the Gemini API key from Cloud Secret Manager. Set the key as a Cloud Functions secret, then deploy the rules and function:
+The default AI mode uses the user's Gemini API key directly from their browser. Enter it under **AI 後端與設定 → Gemini API Key（本機）**. The key stays in that browser's local storage, is excluded from Firestore sync, and is sent to Google in the `x-goog-api-key` request header. Each browser that wants AI needs its own key. This mode does not deploy Cloud Functions or require Firebase Blaze billing. Gemini API quotas and pricing depend on the user's Google AI Studio project.
 
-```sh
-firebase login
-firebase functions:secrets:set GEMINI_API_KEY --project project-2081971449067615714
-firebase deploy --only firestore:rules,functions --project project-2081971449067615714
-```
+The Firebase `functions/` code is an optional server-side prototype and is not used by the published site. Deploying it requires a Firebase Blaze plan; no Functions deployment is needed for the browser-key mode.
 
-Enable Google in Firebase Console under Authentication → Sign-in method, and add the production website host to Authorized domains. Cloud Functions deployment requires the Firebase project to use the Blaze plan.
-
-The GitHub Pages workflow at `.github/workflows/deploy-pages.yml` publishes `lumina_focus_studio.html` as the site’s `index.html` whenever changes reach the `main` branch. Add this folder to a GitHub repository, push to `main`, and enable GitHub Pages with GitHub Actions as its source.
+The GitHub Pages workflow at `.github/workflows/deploy-pages.yml` publishes `lumina_focus_studio.html` as the site's `index.html` whenever changes reach the `main` branch.
 
 ## Technology
 
 Vanilla HTML, CSS, and JavaScript with Firebase's modular Web SDK loaded from Google's CDN. No build step is required.
+
