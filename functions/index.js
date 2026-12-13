@@ -1,29 +1,25 @@
 const { onCall, HttpsError } = require('firebase-functions/v2/https');
 const { defineSecret } = require('firebase-functions/params');
 const { initializeApp } = require('firebase-admin/app');
-const { getFirestore, Timestamp } = require('firebase-admin/firestore');
 
 const geminiApiKey = defineSecret('GEMINI_API_KEY');
 initializeApp();
 
-async function enforceUserRateLimit(uid) {
-  const db = getFirestore();
-  const reference = db.doc(`luminaAiRateLimits/${uid}`);
+// Per-instance rate limiting avoids making AI availability depend on a Firestore
+// database existing. Firebase scales instances independently, so this is a
+// best-effort abuse guard rather than a global quota.
+const requestWindows = new Map();
+function enforceUserRateLimit(uid) {
   const now = Date.now();
-  await db.runTransaction(async (transaction) => {
-    const snapshot = await transaction.get(reference);
-    const data = snapshot.data();
-    const windowStart = data?.windowStart instanceof Timestamp ? data.windowStart.toMillis() : 0;
-    const count = Number.isInteger(data?.count) ? data.count : 0;
-    if (!snapshot.exists || now - windowStart >= 60000) {
-      transaction.set(reference, { windowStart: Timestamp.fromMillis(now), count: 1 });
-      return;
-    }
-    if (count >= 10) {
-      throw new HttpsError('resource-exhausted', 'Too many AI requests. Please wait a minute and try again.');
-    }
-    transaction.update(reference, { count: count + 1 });
-  });
+  const window = requestWindows.get(uid);
+  if (!window || now - window.startedAt >= 60000) {
+    requestWindows.set(uid, { startedAt: now, count: 1 });
+    return;
+  }
+  if (window.count >= 10) {
+    throw new HttpsError('resource-exhausted', 'Too many AI requests. Please wait a minute and try again.');
+  }
+  window.count += 1;
 }
 
 exports.generateAI = onCall({
@@ -44,7 +40,7 @@ exports.generateAI = onCall({
   if (typeof expectJson !== 'boolean') {
     throw new HttpsError('invalid-argument', 'expectJson must be a boolean.');
   }
-  await enforceUserRateLimit(request.auth.uid);
+  enforceUserRateLimit(request.auth.uid);
 
   const apiKey = geminiApiKey.value();
   if (!apiKey) {
@@ -53,12 +49,9 @@ exports.generateAI = onCall({
 
   let response;
   try {
-    response = await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent', {
+    response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-goog-api-key': apiKey
-      },
+      headers: { 'Content-Type': 'application/json' },
       signal: AbortSignal.timeout(50000),
       body: JSON.stringify({
         contents: [{ parts: [{ text: promptText }] }],
@@ -93,6 +86,5 @@ exports.generateAI = onCall({
     throw new HttpsError('unavailable', 'The AI service returned no text. Please try again.');
   }
 
-  return { text, model: 'gemini-3.8-flash' };
+  return { text, model: 'gemini-2.5-flash' };
 });
-

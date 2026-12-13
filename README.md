@@ -1,4 +1,4 @@
-# Lumina Focus Studio and Chronos Flow
+# Chronos Flow
 
 Chronos Flow is a personal schedule and task workspace for turning a busy day into a clear, workable plan. It helps users see where their time is going, decide what matters next, reserve focus time, and finish the day with a concise progress summary.
 
@@ -26,31 +26,27 @@ Open `chronos_flow_v2_executive_edition.html` from an HTTPS site or a local web 
 - User state path: `users/{uid}/appState/current`
 - Security rules: [`firestore.rules`](firestore.rules)
 - Firebase CLI project/config files: [`firebase.json`](firebase.json), [`.firebaserc`](.firebaserc)
-- Production site: <https://a32034993-cmd.github.io/page/>
-- Authorized domain host: `a32034993-cmd.github.io` (Firebase uses the host only, without `/page/`).
 
 Cloud sync is opt-in. A user must sign in and enable sync before app state is uploaded. Firestore rules restrict each account to its own current-state document and reject payloads larger than 700,000 characters.
 
-## Lumina Focus Studio AI and cloud setup
+## Lumina Focus Studio cloud setup
 
-`lumina_focus_studio.html` uses the registered Web App in the Firebase project above. Google sign-in is used for optional Firestore sync. When the user enables sync, Lumina stores one private state document at `users/{uid}/luminaFocus/current`; the personal Gemini API key is excluded. Firestore rules allow only that user to read or update their document.
+`lumina_focus_studio.html` uses the registered Web App in the Firebase project above. Google sign-in is handled by Firebase Authentication. When the user enables sync, Lumina stores one private state document at `users/{uid}/luminaFocus/current`; the personal Gemini API key is excluded. Firestore rules allow only that user to read or update their document.
 
-The default AI mode is the authenticated `generateAI` Firebase callable in `functions/index.js`. It requires Google sign-in, limits each account to 10 requests per minute, and reads `GEMINI_API_KEY` from Cloud Secret Manager. The Gemini key is never sent to the browser or stored in this repository. The optional personal-key mode stores a key only in that browser and sends it directly to Google's API; the optional proxy mode uses a URL you provide.
-
-Before the built-in AI can respond, set the `GEMINI_API_KEY` Functions secret and deploy the function. Functions deployment requires a Firebase Blaze plan:
+The AI assistant calls the authenticated `generateAI` callable in `functions/index.js` when available and provides a local planning fallback when the service is unavailable. The function reads the Gemini API key from Cloud Secret Manager and applies a per-instance best-effort limit of 10 requests per minute. Cloud AI does not depend on Firestore; cloud sync does. Set the key as a Cloud Functions secret, then deploy the function:
 
 ```sh
 firebase login
 firebase functions:secrets:set GEMINI_API_KEY --project project-2081971449067615714
 firebase deploy --only functions --project project-2081971449067615714
-firebase functions:list --project project-2081971449067615714
+# After creating the Firestore database, deploy its rules separately:
+firebase deploy --only firestore:rules --project project-2081971449067615714
 ```
 
-The deploy command must list `generateAI`. Do not put the secret in HTML, GitHub variables, or chat. The optional `.github/workflows/deploy-firebase-functions.yml` workflow also supports deployment using Google Cloud Workload Identity Federation; configure `GCP_WIF_PROVIDER` and `GCP_FIREBASE_DEPLOYER` as repository variables first.
+Enable Google in Firebase Console under Authentication → Sign-in method, and add the production website host to Authorized domains. Cloud Functions deployment requires the Firebase project to use the Blaze plan.
 
-The GitHub Pages workflow at `.github/workflows/deploy-pages.yml` publishes `lumina_focus_studio.html` as the site's `index.html` whenever changes reach the `main` branch.
+The GitHub Pages workflow at `.github/workflows/deploy-pages.yml` publishes `lumina_focus_studio.html` as the site’s `index.html` whenever changes reach the `main` branch. Add this folder to a GitHub repository, push to `main`, and enable GitHub Pages with GitHub Actions as its source.
 
 ## Technology
 
 Vanilla HTML, CSS, and JavaScript with Firebase's modular Web SDK loaded from Google's CDN. No build step is required.
-
