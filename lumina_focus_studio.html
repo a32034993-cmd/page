@@ -1906,6 +1906,7 @@
             const now = new Date();
             const todayKey = getDateKey(now);
             const sevenAgoTs = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6).getTime();
+            const nowTs = now.getTime();
 
             let todaySec = 0, weekSec = 0, completed = 0;
             const slots = [
@@ -1919,14 +1920,17 @@
             sessions.forEach(s => {
                 activeDays.add(s.dateKey);
                 if (s.dateKey === todayKey) todaySec += s.actualSec;
-                if (s.timestamp >= sevenAgoTs) weekSec += s.actualSec;
+                const inWeek = s.timestamp >= sevenAgoTs && s.timestamp <= nowTs;
+                if (inWeek) weekSec += s.actualSec;
                 if (s.completed) completed++;
-                const h = typeof s.hour === 'number' ? s.hour : new Date(s.timestamp).getHours();
-                const m = Math.round(s.actualSec / 60);
-                if (h >= 5 && h < 9) slots[0].mins += m;
-                else if (h >= 9 && h < 13) slots[1].mins += m;
-                else if (h >= 13 && h < 19) slots[2].mins += m;
-                else slots[3].mins += m;
+                if (inWeek) {
+                    const h = typeof s.hour === 'number' ? s.hour : new Date(s.timestamp).getHours();
+                    const m = Math.round(s.actualSec / 60);
+                    if (h >= 5 && h < 9) slots[0].mins += m;
+                    else if (h >= 9 && h < 13) slots[1].mins += m;
+                    else if (h >= 13 && h < 19) slots[2].mins += m;
+                    else slots[3].mins += m;
+                }
             });
 
             // 計算連續專注天數
