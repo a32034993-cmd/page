@@ -745,15 +745,14 @@
         <section id="tab-settings" class="tab-view hidden space-y-6 max-w-3xl mx-auto">
             <div class="glass-panel rounded-[28px] p-6 space-y-4">
                 <div>
-                    <h2 class="font-serif-luxury text-base font-medium">Firebase Google 帳戶連線</h2>
-                    <p class="text-xs text-[var(--text-secondary)] mt-1">使用 Google 帳戶登入，並選擇是否將專注紀錄與偏好同步至您的私人 Firestore 空間。</p>
+                    <h2 class="font-serif-luxury text-base font-medium">Google 帳戶與同步</h2>
+                    <p class="text-xs text-[var(--text-secondary)] mt-1">登入後可選擇在自己的裝置間同步專注紀錄。</p>
                 </div>
                 <div class="flex flex-wrap items-center gap-3">
                     <button id="cloudSyncBtn" onclick="toggleCloudSync()" class="btn-accent px-4 py-2 rounded-full text-xs font-medium">啟用 Firestore 同步</button>
                     <span id="cloudSyncStatus" class="text-xs text-[var(--text-muted)]" aria-live="polite">登入後可啟用雲端同步</span>
-                    <span id="firebaseStatus" class="text-xs text-[var(--text-muted)]" aria-live="polite">尚未設定 Firebase</span>
+                    <span id="firebaseStatus" class="hidden" aria-live="polite">尚未設定</span>
                 </div>
-                <p class="text-[11px] leading-relaxed text-[var(--text-muted)]">雲端同步需在 Firebase Authentication 啟用 Google，並將網站網域加入 Authorized domains。AI 後端會在登入後使用 Firebase Cloud Functions；不登入時仍可使用本機功能與智慧模擬。</p>
             </div>
             <div class="glass-panel rounded-[28px] p-6 space-y-3">
                 <h2 class="font-serif-luxury text-base font-medium">靜光 AI 助理</h2>
@@ -1009,9 +1008,9 @@
                     'auth/popup-blocked': '瀏覽器封鎖了登入視窗，請允許彈出視窗後重試',
                     'auth/popup-closed-by-user': '登入視窗已關閉，尚未完成登入',
                     'auth/cancelled-popup-request': '登入正在處理中，請稍候片刻',
-                    'auth/unauthorized-domain': '此網站網域尚未加入 Firebase Authentication 的 Authorized domains',
-                    'auth/operation-not-allowed': 'Firebase Console 尚未啟用 Google 登入提供者',
-                    'auth/invalid-api-key': 'Firebase API Key 無效，請檢查 Web App 設定'
+                    'auth/unauthorized-domain': '目前無法從這個網站登入，請稍後再試。',
+                    'auth/operation-not-allowed': 'Google 登入暫時無法使用，請稍後再試。',
+                    'auth/invalid-api-key': '登入服務暫時無法使用，請稍後再試。'
                 };
                 firebaseStatus(messages[error.code] || '目前無法登入，請稍後再試。', true);
             } finally {
