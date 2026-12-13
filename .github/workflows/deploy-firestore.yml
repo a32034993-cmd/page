@@ -1,0 +1,28 @@
+name: Deploy Firestore
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'firebase.json'
+      - 'firestore.rules'
+      - 'firestore.indexes.json'
+      - '.github/workflows/deploy-firestore.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  deploy-firestore:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: projects/593295243458/locations/global/workloadIdentityPools/github-actions-page-deploy/providers/github-actions-main-deploy
+          service_account: page-firebase-deployer@project-2081971449067615714.iam.gserviceaccount.com
+      - name: Deploy Firestore database, rules, and indexes
+        run: npx --yes firebase-tools@latest deploy --only firestore --project project-2081971449067615714 --non-interactive

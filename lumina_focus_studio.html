@@ -746,9 +746,11 @@
             <div class="glass-panel rounded-[28px] p-6 space-y-4">
                 <div>
                     <h2 class="font-serif-luxury text-base font-medium">Google 帳戶登入</h2>
-                    <p class="text-xs text-[var(--text-secondary)] mt-1">使用 Google 帳戶登入。專注紀錄會保存在此裝置。</p>
+                    <p class="text-xs text-[var(--text-secondary)] mt-1">登入後可選擇將專注紀錄同步到自己的其他裝置。</p>
                 </div>
                 <div class="flex flex-wrap items-center gap-3">
+                    <button id="cloudSyncBtn" onclick="toggleCloudSync()" class="btn-accent px-4 py-2 rounded-full text-xs font-medium">啟用雲端同步</button>
+                    <span id="cloudSyncStatus" class="text-xs text-[var(--text-muted)]" aria-live="polite">登入後可啟用同步</span>
                     <span id="firebaseStatus" class="text-xs text-[var(--text-muted)]" aria-live="polite">尚未登入</span>
                 </div>
             </div>
@@ -853,6 +855,7 @@
     <script type="module">
         import { initializeApp, getApps } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js';
         import { getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged, setPersistence, browserLocalPersistence } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js';
+        import { getFirestore, doc, getDoc, setDoc, onSnapshot, serverTimestamp } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js';
 
         const firebaseConfig = {
             apiKey: 'AIzaSyCeJDQ9XbhfKD8_6r1PQgNIaetX3eVY5xA',
@@ -866,11 +869,119 @@
         const FIREBASE_APP_NAME = 'lumina-focus-studio';
         const app = getApps().find(item => item.name === FIREBASE_APP_NAME) || initializeApp(firebaseConfig, FIREBASE_APP_NAME);
         const firebaseAuth = getAuth(app);
+        const db = getFirestore(app);
         let currentUser = null;
+        let syncEnabled = false;
+        let stopCloudListener = null;
+        let cloudSaveTimer = null;
+        let cloudWriteQueue = Promise.resolve();
         const firebaseStatus = (message, isError = false) => {
             const el = document.getElementById('firebaseStatus');
             if (el) { el.textContent = message; el.classList.toggle('text-red-400', isError); }
-        };        let googleSignInPending = false;
+        };
+        const setCloudStatus = (message, isError = false) => {
+            const el = document.getElementById('cloudSyncStatus');
+            if (el) { el.textContent = message; el.classList.toggle('text-red-400', isError); }
+        };
+        function stateRef(uid) { return doc(db, 'users', uid, 'luminaFocus', 'current'); }
+        function captureLocalState() {
+            return JSON.stringify({
+                sessions,
+                prefs,
+                memo: JSON.parse(localStorage.getItem(STORAGE_KEYS.MEMO) || 'null'),
+                glimmers: glimmerCount
+            });
+        }
+        function applyCloudState(payload) {
+            let state;
+            try { state = JSON.parse(payload); } catch { throw new Error('invalid cloud payload'); }
+            if (!state || !Array.isArray(state.sessions) || !state.prefs || typeof state.prefs !== 'object') {
+                throw new Error('incomplete cloud payload');
+            }
+            localStorage.setItem(STORAGE_KEYS.SESSIONS, JSON.stringify(state.sessions));
+            localStorage.setItem(STORAGE_KEYS.PREFS, JSON.stringify(state.prefs));
+            localStorage.setItem(STORAGE_KEYS.MEMO, JSON.stringify(state.memo || { text: '', updatedAt: '' }));
+            localStorage.setItem(STORAGE_KEYS.GLIMMERS, String(Number.isFinite(state.glimmers) ? state.glimmers : 48));
+            location.reload();
+        }
+        function beginCloudSync(reference) {
+            syncEnabled = true;
+            localStorage.setItem('lumina_focus_cloud_sync_uid_v1', currentUser.uid);
+            const button = document.getElementById('cloudSyncBtn');
+            if (button) button.textContent = '暫停雲端同步';
+            if (stopCloudListener) stopCloudListener();
+            stopCloudListener = onSnapshot(reference, snapshot => {
+                if (!syncEnabled || !snapshot.exists()) return;
+                const cloudPayload = snapshot.data().payload;
+                if (cloudPayload && cloudPayload !== captureLocalState()) {
+                    try { applyCloudState(cloudPayload); }
+                    catch (error) { console.warn('Cloud restore failed:', error); setCloudStatus('無法載入雲端資料，資料仍保留在此裝置。', true); }
+                }
+            }, error => { console.warn('Cloud sync listener failed:', error); setCloudStatus('雲端同步暫時中斷，資料仍保留在此裝置。', true); });
+            setCloudStatus('雲端同步已啟用');
+        }
+        async function writeCloudState() {
+            if (!currentUser || !syncEnabled) return false;
+            const payload = captureLocalState();
+            if (payload.length > 700000) { setCloudStatus('資料量超過同步上限。', true); return false; }
+            cloudWriteQueue = cloudWriteQueue.catch(() => {}).then(() => setDoc(stateRef(currentUser.uid), { payload, updatedAt: serverTimestamp() }));
+            try {
+                await cloudWriteQueue;
+                setCloudStatus('已同步至您的 Google 帳戶');
+                return true;
+            } catch (error) {
+                console.warn('Cloud save failed:', error);
+                setCloudStatus('同步失敗，資料仍保存在此裝置。', true);
+                return false;
+            }
+        }
+        function queueCloudSave() {
+            if (!currentUser || !syncEnabled) return;
+            clearTimeout(cloudSaveTimer);
+            cloudSaveTimer = setTimeout(writeCloudState, 700);
+        }
+        window.toggleCloudSync = async function() {
+            const button = document.getElementById('cloudSyncBtn');
+            if (!currentUser) { await window.connectGoogleAccount(); return; }
+            if (syncEnabled) {
+                syncEnabled = false;
+                localStorage.removeItem('lumina_focus_cloud_sync_uid_v1');
+                if (stopCloudListener) stopCloudListener();
+                stopCloudListener = null;
+                button.textContent = '啟用雲端同步';
+                setCloudStatus('雲端同步已暫停');
+                return;
+            }
+            button.disabled = true;
+            try {
+                const reference = stateRef(currentUser.uid);
+                const snapshot = await getDoc(reference);
+                if (snapshot.exists()) {
+                    const useLocal = window.confirm('找到此帳戶的雲端資料。按「確定」以本機資料更新雲端；按「取消」則載入雲端資料取代本機資料。');
+                    if (useLocal) {
+                        syncEnabled = true;
+                        if (!await writeCloudState()) { syncEnabled = false; return; }
+                    } else {
+                        beginCloudSync(reference);
+                        applyCloudState(snapshot.data().payload);
+                        return;
+                    }
+                } else {
+                    const upload = window.confirm('第一次同步會將此瀏覽器的專注紀錄、偏好與週報備忘上傳到您的私人帳戶。要繼續嗎？');
+                    if (!upload) return;
+                    syncEnabled = true;
+                    if (!await writeCloudState()) { syncEnabled = false; return; }
+                }
+                beginCloudSync(reference);
+            } catch (error) {
+                syncEnabled = false;
+                console.warn('Cloud sync setup failed:', error);
+                setCloudStatus('目前無法啟用同步，請稍後再試。', true);
+            } finally {
+                button.disabled = false;
+            }
+        };
+        let googleSignInPending = false;
         window.connectGoogleAccount = async function() {
             if (googleSignInPending) return;
             googleSignInPending = true;
@@ -896,10 +1007,12 @@
             }
         };
         setPersistence(firebaseAuth, browserLocalPersistence).catch(error => { console.warn('Auth persistence setup failed:', error); firebaseStatus('登入狀態暫時無法保存。', true); });
+        window.LuminaCloudSync = { queue: queueCloudSave };
         onAuthStateChanged(firebaseAuth, user => {
             currentUser = user;
             const label = document.getElementById('googleUserLabel');
             const button = document.getElementById('googleAuthBtn');
+            const syncButton = document.getElementById('cloudSyncBtn');
             if (user) {
                 label.textContent = user.displayName || user.email || 'Google 帳戶';
                 button.textContent = '登出';
@@ -908,11 +1021,19 @@
                     catch (error) { console.warn('Sign out failed:', error); firebaseStatus('目前無法登出，請稍後再試。', true); }
                 };
                 firebaseStatus('已使用 Google 登入');
+                if (syncButton) syncButton.disabled = false;
+                setCloudStatus('雲端同步尚未啟用');
+                if (localStorage.getItem('lumina_focus_cloud_sync_uid_v1') === user.uid) beginCloudSync(stateRef(user.uid));
             } else {
+                if (stopCloudListener) stopCloudListener();
+                stopCloudListener = null;
+                syncEnabled = false;
                 label.textContent = '尚未登入';
                 button.textContent = 'Google 登入';
                 button.onclick = window.connectGoogleAccount;
                 firebaseStatus('');
+                if (syncButton) { syncButton.disabled = false; syncButton.textContent = '啟用雲端同步'; }
+                setCloudStatus('登入後可啟用同步');
             }
         });
     </script>
@@ -1422,6 +1543,7 @@
             const text = document.getElementById('aiWeeklyMemo').value.trim();
             const payload = { text, updatedAt: new Date().toLocaleString('zh-TW', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) };
             localStorage.setItem(STORAGE_KEYS.MEMO, JSON.stringify(payload));
+            window.LuminaCloudSync?.queue();
             document.getElementById('memoSavedTime').textContent = `已保存於 ${payload.updatedAt}`;
             showToast('已採用並保存為本週行動備忘');
         };
@@ -1729,6 +1851,7 @@
         window.sendStarGlimmer = function() {
             glimmerCount++;
             localStorage.setItem(STORAGE_KEYS.GLIMMERS, String(glimmerCount));
+            window.LuminaCloudSync?.queue();
             document.getElementById('todayGlimmerNum').textContent = glimmerCount;
             const box = document.getElementById('starfieldBox');
             const r = document.createElement('div');
@@ -1775,6 +1898,7 @@
         function saveNewSession(rec) {
             sessions.unshift(rec);
             localStorage.setItem(STORAGE_KEYS.SESSIONS, JSON.stringify(sessions));
+            window.LuminaCloudSync?.queue();
             renderDashboard();
         }
 
@@ -1914,6 +2038,7 @@
             confirmAction('刪除紀錄', '確定要刪除這筆專注紀錄嗎？', () => {
                 sessions = sessions.filter(s => s.id !== id);
                 localStorage.setItem(STORAGE_KEYS.SESSIONS, JSON.stringify(sessions));
+                window.LuminaCloudSync?.queue();
                 renderDashboard();
                 showToast('已刪除該筆紀錄');
             });
@@ -1922,6 +2047,7 @@
         window.resetSampleData = function() {
             sessions = seedSampleSessions();
             localStorage.setItem(STORAGE_KEYS.SESSIONS, JSON.stringify(sessions));
+            window.LuminaCloudSync?.queue();
             renderDashboard();
             showToast('已恢復五日擬真範例資料');
         };
@@ -1929,6 +2055,7 @@
         window.clearAllSessions = function() {
             sessions = [];
             localStorage.setItem(STORAGE_KEYS.SESSIONS, JSON.stringify(sessions));
+            window.LuminaCloudSync?.queue();
             renderDashboard();
             showToast('已清空所有專注紀錄');
         };
@@ -2158,6 +2285,7 @@
 
         function savePrefs() {
             localStorage.setItem(STORAGE_KEYS.PREFS, JSON.stringify(prefs));
+            window.LuminaCloudSync?.queue();
         }
 
         function escapeHtml(s) {
