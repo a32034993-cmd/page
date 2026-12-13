@@ -923,9 +923,9 @@
                 const cloudPayload = snapshotNow.data().payload;
                 if (cloudPayload && cloudPayload !== captureLocalState()) {
                     try { applyCloudState(cloudPayload); }
-                    catch (error) { setCloudStatus(`無法載入雲端資料：${error.message}`, true); }
+                    catch (error) { console.warn('Cloud restore failed:', error); setCloudStatus('暫時無法載入雲端資料，請檢查網路後再試。', true); }
                 }
-            }, error => setCloudStatus(`雲端讀取失敗：${error.message}`, true));
+            }, error => { console.warn('Cloud sync listener failed:', error); setCloudStatus('雲端同步暫時中斷，稍後會再試。', true); });
             setCloudStatus('Firestore 同步已啟用');
         }
         async function writeCloudState() {
@@ -944,7 +944,8 @@
                 setCloudStatus(`已同步至 ${currentUser.displayName || currentUser.email || 'Google 帳戶'}`);
                 return true;
             } catch (error) {
-                setCloudStatus(`同步失敗：${error.message}`, true);
+                console.warn('Cloud save failed:', error);
+                setCloudStatus('同步暫時失敗，資料仍保存在此裝置。', true);
                 return false;
             }
         }
@@ -989,7 +990,8 @@
                 beginCloudSync(reference);
             } catch (error) {
                 syncEnabled = false;
-                setCloudStatus(`無法啟用雲端同步：${error.message}`, true);
+                console.warn('Cloud sync setup failed:', error);
+                setCloudStatus('目前無法啟用同步，請稍後再試。', true);
             }
         };
         let googleSignInPending = false;
@@ -1033,7 +1035,7 @@
             return result.data;
         };
         window.LuminaCloudSync = { queue: queueCloudSave };
-        setPersistence(firebaseAuth, browserLocalPersistence).catch(error => firebaseStatus(`無法保存登入狀態：${error.message}`, true));
+        setPersistence(firebaseAuth, browserLocalPersistence).catch(error => { console.warn('Auth persistence setup failed:', error); firebaseStatus('登入狀態暫時無法保存。', true); });
         onAuthStateChanged(firebaseAuth, user => {
             currentUser = user;
             const label = document.getElementById('googleUserLabel');
@@ -1389,7 +1391,8 @@
                     if (attempt < delays.length) {
                         await new Promise(r => setTimeout(r, delays[attempt]));
                     } else {
-                        return { ok: false, error: err.message };
+                        console.warn('AI request failed:', err);
+                        return { ok: false, error: 'AI 暫時無法連線' };
                     }
                 }
             }
