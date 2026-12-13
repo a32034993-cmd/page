@@ -677,7 +677,7 @@
                     </div>
                 </div>
                 <div class="glass-panel rounded-3xl p-5">
-                    <p class="text-[11px] tracking-wider text-[var(--text-muted)] mb-1">完整完成率</p>
+                    <p class="text-[11px] tracking-wider text-[var(--text-muted)] mb-1">累計完整完成率</p>
                     <div class="flex items-baseline gap-1.5">
                         <span id="kpiCompletionRate" class="font-serif-luxury text-3xl font-semibold tabular-nums">0</span>
                         <span class="text-xs text-[var(--text-secondary)]">%</span>
@@ -784,8 +784,8 @@
                         <p class="text-xs text-[var(--text-muted)]">可重置為五日範例資料或清空所有歷史紀錄</p>
                     </div>
                     <div class="flex items-center gap-2">
-                        <button onclick="confirmAction('重置範例資料', '將恢復為內建的五日擬真範例資料，確定嗎？', resetSampleData)" class="btn-ghost px-3.5 py-1.5 rounded-full text-xs">恢復範例資料</button>
-                        <button onclick="confirmAction('清空所有紀錄', '確定要永久清除所有本機專注紀錄嗎？', clearAllSessions)" class="px-3.5 py-1.5 rounded-full text-xs border border-red-400/40 text-red-400 hover:bg-red-500/10 transition-colors">清空全部</button>
+                        <button onclick="confirmAction('重置範例資料', '將恢復為內建的五日擬真範例資料。若已啟用雲端同步，雲端紀錄也會替換為範例資料。確定嗎？', resetSampleData)" class="btn-ghost px-3.5 py-1.5 rounded-full text-xs">恢復範例資料</button>
+                        <button onclick="confirmAction('清空所有紀錄', '確定要永久清除專注紀錄嗎？若已啟用雲端同步，此帳戶的同步紀錄也會一併清空。', clearAllSessions)" class="px-3.5 py-1.5 rounded-full text-xs border border-red-400/40 text-red-400 hover:bg-red-500/10 transition-colors">清空全部</button>
                     </div>
                 </div>
             </div>
@@ -872,6 +872,7 @@
         const db = getFirestore(app, 'default');
         let currentUser = null;
         let syncEnabled = false;
+        let activeSyncUid = null;
         let stopCloudListener = null;
         let cloudSaveTimer = null;
         let cloudWriteQueue = Promise.resolve();
@@ -885,53 +886,73 @@
         };
         function stateRef(uid) { return doc(db, 'users', uid, 'luminaFocus', 'current'); }
         function captureLocalState() {
+            let memo = { text: '', updatedAt: '' };
+            try { memo = normalizeMemo(JSON.parse(localStorage.getItem(STORAGE_KEYS.MEMO) || 'null')); } catch (error) {}
             return JSON.stringify({
                 sessions,
                 prefs,
-                memo: JSON.parse(localStorage.getItem(STORAGE_KEYS.MEMO) || 'null'),
+                memo,
                 glimmers: glimmerCount
             });
+        }
+        function canonicalizeCloudPayload(payload) {
+            try {
+                const state = JSON.parse(payload);
+                if (!state || !Array.isArray(state.sessions) || !state.prefs || typeof state.prefs !== 'object' || Array.isArray(state.prefs)) return null;
+                return JSON.stringify({
+                    sessions: state.sessions.map(normalizeSession).filter(Boolean),
+                    prefs: normalizePrefs(state.prefs),
+                    memo: normalizeMemo(state.memo),
+                    glimmers: normalizeGlimmers(state.glimmers)
+                });
+            } catch { return null; }
         }
         function applyCloudState(payload) {
             let state;
             try { state = JSON.parse(payload); } catch { throw new Error('invalid cloud payload'); }
-            if (!state || !Array.isArray(state.sessions) || !state.prefs || typeof state.prefs !== 'object') {
+            if (!state || !Array.isArray(state.sessions) || !state.prefs || typeof state.prefs !== 'object' || Array.isArray(state.prefs)) {
                 throw new Error('incomplete cloud payload');
             }
-            localStorage.setItem(STORAGE_KEYS.SESSIONS, JSON.stringify(state.sessions));
-            localStorage.setItem(STORAGE_KEYS.PREFS, JSON.stringify(state.prefs));
-            localStorage.setItem(STORAGE_KEYS.MEMO, JSON.stringify(state.memo || { text: '', updatedAt: '' }));
-            localStorage.setItem(STORAGE_KEYS.GLIMMERS, String(Number.isFinite(state.glimmers) ? state.glimmers : 48));
+            const cleanSessions = state.sessions.map(normalizeSession).filter(Boolean);
+            localStorage.setItem(STORAGE_KEYS.SESSIONS, JSON.stringify(cleanSessions));
+            localStorage.setItem(STORAGE_KEYS.PREFS, JSON.stringify(normalizePrefs(state.prefs)));
+            localStorage.setItem(STORAGE_KEYS.MEMO, JSON.stringify(normalizeMemo(state.memo)));
+            localStorage.setItem(STORAGE_KEYS.GLIMMERS, String(normalizeGlimmers(state.glimmers)));
             location.reload();
         }
-        function beginCloudSync(reference) {
+        function beginCloudSync(reference, uid = currentUser?.uid) {
+            if (!uid || currentUser?.uid !== uid) return false;
             syncEnabled = true;
-            localStorage.setItem('lumina_focus_cloud_sync_uid_v1', currentUser.uid);
+            activeSyncUid = uid;
+            localStorage.setItem('lumina_focus_cloud_sync_uid_v1', uid);
             const button = document.getElementById('cloudSyncBtn');
             if (button) button.textContent = '暫停雲端同步';
             if (stopCloudListener) stopCloudListener();
             stopCloudListener = onSnapshot(reference, snapshot => {
                 if (!syncEnabled || !snapshot.exists()) return;
                 const cloudPayload = snapshot.data().payload;
-                if (cloudPayload && cloudPayload !== captureLocalState()) {
+                if (cloudPayload && canonicalizeCloudPayload(cloudPayload) !== captureLocalState()) {
                     try { applyCloudState(cloudPayload); }
                     catch (error) { console.warn('Cloud restore failed:', error); setCloudStatus('無法載入雲端資料，資料仍保留在此裝置。', true); }
                 }
             }, error => { console.warn('Cloud sync listener failed:', error); setCloudStatus('雲端同步暫時中斷，資料仍保留在此裝置。', true); });
             setCloudStatus('雲端同步已啟用');
+            return true;
         }
         async function writeCloudState() {
             if (!currentUser || !syncEnabled) return false;
+            const uid = currentUser.uid;
             const payload = captureLocalState();
             if (payload.length > 700000) { setCloudStatus('資料量超過同步上限。', true); return false; }
-            cloudWriteQueue = cloudWriteQueue.catch(() => {}).then(() => setDoc(stateRef(currentUser.uid), { payload, updatedAt: serverTimestamp() }));
+            cloudWriteQueue = cloudWriteQueue.catch(() => {}).then(() => setDoc(stateRef(uid), { payload, updatedAt: serverTimestamp() }));
             try {
                 await cloudWriteQueue;
+                if (currentUser?.uid !== uid || !syncEnabled) return false;
                 setCloudStatus('已同步至您的 Google 帳戶');
                 return true;
             } catch (error) {
                 console.warn('Cloud save failed:', error);
-                setCloudStatus('同步失敗，資料仍保存在此裝置。', true);
+                if (currentUser?.uid === uid) setCloudStatus('同步失敗，資料仍保存在此裝置。', true);
                 return false;
             }
         }
@@ -946,37 +967,49 @@
             if (syncEnabled) {
                 syncEnabled = false;
                 localStorage.removeItem('lumina_focus_cloud_sync_uid_v1');
+                activeSyncUid = null;
                 if (stopCloudListener) stopCloudListener();
                 stopCloudListener = null;
                 button.textContent = '啟用雲端同步';
                 setCloudStatus('雲端同步已暫停');
                 return;
             }
+            const userId = currentUser.uid;
             button.disabled = true;
             try {
-                const reference = stateRef(currentUser.uid);
+                const reference = stateRef(userId);
                 const snapshot = await getDoc(reference);
+                if (currentUser?.uid !== userId) throw new Error('account changed during sync setup');
                 if (snapshot.exists()) {
                     const useLocal = window.confirm('找到此帳戶的雲端資料。按「確定」以本機資料更新雲端；按「取消」則載入雲端資料取代本機資料。');
+                    if (currentUser?.uid !== userId) throw new Error('account changed during sync setup');
                     if (useLocal) {
                         syncEnabled = true;
-                        if (!await writeCloudState()) { syncEnabled = false; return; }
+                        if (!await writeCloudState()) { if (currentUser?.uid === userId) syncEnabled = false; return; }
                     } else {
-                        beginCloudSync(reference);
+                        beginCloudSync(reference, userId);
                         applyCloudState(snapshot.data().payload);
                         return;
                     }
                 } else {
                     const upload = window.confirm('第一次同步會將此瀏覽器的專注紀錄、偏好與週報備忘上傳到您的私人帳戶。要繼續嗎？');
+                    if (currentUser?.uid !== userId) throw new Error('account changed during sync setup');
                     if (!upload) return;
                     syncEnabled = true;
-                    if (!await writeCloudState()) { syncEnabled = false; return; }
+                    if (!await writeCloudState()) { if (currentUser?.uid === userId) syncEnabled = false; return; }
                 }
-                beginCloudSync(reference);
+                beginCloudSync(reference, userId);
             } catch (error) {
-                syncEnabled = false;
+                if (currentUser?.uid === userId) {
+                    syncEnabled = false;
+                    activeSyncUid = null;
+                    if (stopCloudListener) stopCloudListener();
+                    stopCloudListener = null;
+                    localStorage.removeItem('lumina_focus_cloud_sync_uid_v1');
+                    if (button) button.textContent = '啟用雲端同步';
+                    setCloudStatus('目前無法啟用同步，請稍後再試。', true);
+                }
                 console.warn('Cloud sync setup failed:', error);
-                setCloudStatus('目前無法啟用同步，請稍後再試。', true);
             } finally {
                 button.disabled = false;
             }
@@ -988,6 +1021,7 @@
             const button = document.getElementById('googleAuthBtn');
             if (button) button.disabled = true;
             try {
+                await persistenceReady;
                 const provider = new GoogleAuthProvider();
                 provider.setCustomParameters({ prompt: 'select_account' });
                 await signInWithPopup(firebaseAuth, provider);
@@ -1006,10 +1040,23 @@
                 if (button) button.disabled = false;
             }
         };
-        setPersistence(firebaseAuth, browserLocalPersistence).catch(error => { console.warn('Auth persistence setup failed:', error); firebaseStatus('登入狀態暫時無法保存。', true); });
+        const persistenceReady = setPersistence(firebaseAuth, browserLocalPersistence)
+            .then(() => true)
+            .catch(error => { console.warn('Auth persistence setup failed:', error); firebaseStatus('登入狀態暫時無法保存。', true); return false; });
         window.LuminaCloudSync = { queue: queueCloudSave };
         onAuthStateChanged(firebaseAuth, user => {
+            const previousUid = currentUser?.uid;
             currentUser = user;
+            if (previousUid !== user?.uid) {
+                clearTimeout(cloudSaveTimer);
+                cloudSaveTimer = null;
+            }
+            if (!user || (activeSyncUid && activeSyncUid !== user.uid)) {
+                if (stopCloudListener) stopCloudListener();
+                stopCloudListener = null;
+                syncEnabled = false;
+                activeSyncUid = null;
+            }
             const label = document.getElementById('googleUserLabel');
             const button = document.getElementById('googleAuthBtn');
             const syncButton = document.getElementById('cloudSyncBtn');
@@ -1021,13 +1068,14 @@
                     catch (error) { console.warn('Sign out failed:', error); firebaseStatus('目前無法登出，請稍後再試。', true); }
                 };
                 firebaseStatus('已使用 Google 登入');
-                if (syncButton) syncButton.disabled = false;
+                if (syncButton) { syncButton.disabled = false; syncButton.textContent = '啟用雲端同步'; }
                 setCloudStatus('雲端同步尚未啟用');
-                if (localStorage.getItem('lumina_focus_cloud_sync_uid_v1') === user.uid) beginCloudSync(stateRef(user.uid));
+                if (localStorage.getItem('lumina_focus_cloud_sync_uid_v1') === user.uid) beginCloudSync(stateRef(user.uid), user.uid);
             } else {
                 if (stopCloudListener) stopCloudListener();
                 stopCloudListener = null;
                 syncEnabled = false;
+                activeSyncUid = null;
                 label.textContent = '尚未登入';
                 button.textContent = 'Google 登入';
                 button.onclick = window.connectGoogleAccount;
@@ -1047,6 +1095,57 @@
             MEMO: 'lumina_studio_weekly_memo_v3',
             GLIMMERS: 'lumina_studio_glimmers_v3'
         };
+
+        const VALID_THEMES = new Set(['midnight-amber', 'morning-paper', 'rainforest-pine']);
+        function normalizeSession(value, index = 0) {
+            if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+            const timestamp = Number(value.timestamp);
+            const actualSec = Number(value.actualSec);
+            if (!Number.isFinite(timestamp) || timestamp <= 0 || !Number.isFinite(actualSec) || actualSec <= 0) return null;
+            const date = new Date(timestamp);
+            if (!Number.isFinite(date.getTime())) return null;
+            return {
+                id: typeof value.id === 'string' && value.id.length <= 100 ? value.id : `session_${timestamp}_${index}`,
+                timestamp,
+                dateKey: getDateKey(date),
+                hour: date.getHours(),
+                modeName: typeof value.modeName === 'string' ? value.modeName.slice(0, 60) : '專注時段',
+                actualSec,
+                completed: value.completed === true,
+                goal: typeof value.goal === 'string' ? value.goal.slice(0, 200) : '',
+                quote: typeof value.quote === 'string' ? value.quote.slice(0, 300) : QUOTES[0]
+            };
+        }
+
+        function normalizePrefs(value) {
+            const source = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+            const numberInRange = (candidate, fallback) => {
+                const number = Number(candidate);
+                return Number.isFinite(number) ? Math.max(0, Math.min(100, Math.round(number))) : fallback;
+            };
+            const mixer = {};
+            for (const track of TRACK_DEFS) mixer[track.id] = numberInRange(source.mixer?.[track.id], 0);
+            return {
+                theme: VALID_THEMES.has(source.theme) ? source.theme : 'midnight-amber',
+                chimeEnabled: source.chimeEnabled !== false,
+                masterVol: numberInRange(source.masterVol, 80),
+                muted: source.muted === true,
+                mixer
+            };
+        }
+
+        function normalizeMemo(value) {
+            const source = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+            return {
+                text: typeof source.text === 'string' ? source.text : '',
+                updatedAt: typeof source.updatedAt === 'string' ? source.updatedAt.slice(0, 80) : ''
+            };
+        }
+
+        function normalizeGlimmers(value) {
+            const number = Number(value);
+            return Number.isFinite(number) && number >= 0 ? Math.floor(number) : 48;
+        }
 
         const MODES = {
             pomodoro: { name: '經典番茄鐘', focusSec: 25 * 60, breakSec: 5 * 60 },
@@ -1520,7 +1619,7 @@
 
             const prompt = `你是靜奢書房的專注數據教練。請根據以下近七日數據，用繁體中文寫一段約 100 字的深度復盤與下週調整建議（語氣溫潤、具洞察力，不要使用 markdown 星號）：
 近七日總時數：${stats.weekHours} 小時
-完整完成率：${stats.completionRate}%
+近七日完整完成率：${stats.weekCompletionRate}%
 連續專注天數：${stats.streak} 天
 最有效率時段：${stats.bestSlotName}（${stats.bestSlotMins} 分鐘）`;
 
@@ -1532,7 +1631,7 @@
             if (res.ok && res.text) {
                 text = res.text.trim();
             } else {
-                text = `這週您累積了 ${stats.weekHours} 小時的靜光時刻，連續專注達 ${stats.streak} 天，完整完成率為 ${stats.completionRate}%。數據顯示「${stats.bestSlotName}」是您最容易進入深度心流的黃金時段（累計 ${stats.bestSlotMins} 分鐘）。建議下週將最具挑戰性的核心任務優先排在${stats.bestSlotName}，並於精神較低落時善用 15 分鐘短促啟動降低阻力。`;
+                text = `這週您累積了 ${stats.weekHours} 小時的靜光時刻，連續專注達 ${stats.streak} 天，近七日完整完成率為 ${stats.weekCompletionRate}%。數據顯示「${stats.bestSlotName}」是您最容易進入深度心流的黃金時段（累計 ${stats.bestSlotMins} 分鐘）。建議下週將最具挑戰性的核心任務優先排在${stats.bestSlotName}，並於精神較低落時善用 15 分鐘短促啟動降低阻力。`;
             }
 
             document.getElementById('aiWeeklyMemo').value = text;
@@ -1702,7 +1801,7 @@
             document.getElementById('timerDisplay').textContent = str;
             if (timer.isRunning) {
                 document.title = `(${str}) ${timer.phase === 'focus' ? '專注' : '休息'}中 — 靜光專注室`;
-            }
+            } else document.title = '靜光專注室 — Lumina Focus Studio';
 
             const ratio = timer.totalSec > 0 ? timer.remainingMs / (timer.totalSec * 1000) : 0;
             const arc = document.getElementById('progressArc');
@@ -1908,7 +2007,7 @@
             const sevenAgoTs = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6).getTime();
             const nowTs = now.getTime();
 
-            let todaySec = 0, weekSec = 0, completed = 0;
+            let todaySec = 0, weekSec = 0, completed = 0, weekSessionCount = 0, weekCompletedCount = 0;
             const slots = [
                 { name: '清晨 (05–09)', mins: 0 },
                 { name: '上午 (09–13)', mins: 0 },
@@ -1921,7 +2020,11 @@
                 activeDays.add(s.dateKey);
                 if (s.dateKey === todayKey) todaySec += s.actualSec;
                 const inWeek = s.timestamp >= sevenAgoTs && s.timestamp <= nowTs;
-                if (inWeek) weekSec += s.actualSec;
+                if (inWeek) {
+                    weekSec += s.actualSec;
+                    weekSessionCount++;
+                    if (s.completed) weekCompletedCount++;
+                }
                 if (s.completed) completed++;
                 if (inWeek) {
                     const h = typeof s.hour === 'number' ? s.hour : new Date(s.timestamp).getHours();
@@ -1935,10 +2038,11 @@
 
             // 計算連續專注天數
             let streak = 0;
+            const streakStart = activeDays.has(todayKey) ? 0 : 1;
             for (let i = 0; i < 30; i++) {
-                const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i);
+                const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - (i + streakStart));
                 if (activeDays.has(getDateKey(d))) streak++;
-                else if (i > 0) break;
+                else break;
             }
 
             const bestSlot = [...slots].sort((a, b) => b.mins - a.mins)[0];
@@ -1947,6 +2051,7 @@
                 weekHours: (weekSec / 3600).toFixed(1),
                 streak,
                 completionRate: sessions.length ? Math.round((completed / sessions.length) * 100) : 0,
+                weekCompletionRate: weekSessionCount ? Math.round((weekCompletedCount / weekSessionCount) * 100) : 0,
                 slots,
                 bestSlotName: bestSlot.name,
                 bestSlotMins: bestSlot.mins
@@ -2030,10 +2135,11 @@
                     </div>
                     <div class="flex items-center gap-2">
                         <button class="btn-view-poster btn-ghost px-3 py-1.5 rounded-full text-xs">成果海報</button>
-                        <button onclick="deleteSession('${s.id}')" class="text-xs text-[var(--text-muted)] hover:text-red-400 px-2">刪除</button>
+                        <button class="btn-delete-session text-xs text-[var(--text-muted)] hover:text-red-400 px-2">刪除</button>
                     </div>
                 `;
                 item.querySelector('.btn-view-poster').addEventListener('click', () => openPosterModal(s, false));
+                item.querySelector('.btn-delete-session').addEventListener('click', () => deleteSession(s.id));
                 list.appendChild(item);
             });
         }
@@ -2303,24 +2409,25 @@
         function bootstrap() {
             try {
                 const savedPrefs = JSON.parse(localStorage.getItem(STORAGE_KEYS.PREFS) || 'null');
-                if (savedPrefs) prefs = { ...prefs, ...savedPrefs, mixer: { ...prefs.mixer, ...(savedPrefs.mixer || {}) } };
+                if (savedPrefs) prefs = normalizePrefs(savedPrefs);
             } catch (e) {}
 
             try {
                 const savedSessions = JSON.parse(localStorage.getItem(STORAGE_KEYS.SESSIONS) || 'null');
-                sessions = Array.isArray(savedSessions) ? savedSessions : seedSampleSessions();
-                if (!savedSessions) localStorage.setItem(STORAGE_KEYS.SESSIONS, JSON.stringify(sessions));
+                sessions = Array.isArray(savedSessions) ? savedSessions.map(normalizeSession).filter(Boolean) : seedSampleSessions();
+                localStorage.setItem(STORAGE_KEYS.SESSIONS, JSON.stringify(sessions));
             } catch (e) { sessions = seedSampleSessions(); }
 
             try {
                 const savedMemo = JSON.parse(localStorage.getItem(STORAGE_KEYS.MEMO) || 'null');
                 if (savedMemo) {
-                    document.getElementById('aiWeeklyMemo').value = savedMemo.text || '';
-                    document.getElementById('memoSavedTime').textContent = `已保存於 ${savedMemo.updatedAt}`;
+                    const memo = normalizeMemo(savedMemo);
+                    document.getElementById('aiWeeklyMemo').value = memo.text;
+                    document.getElementById('memoSavedTime').textContent = memo.updatedAt ? `已保存於 ${memo.updatedAt}` : '';
                 }
             } catch (e) {}
 
-            glimmerCount = parseInt(localStorage.getItem(STORAGE_KEYS.GLIMMERS) || '48', 10);
+            glimmerCount = normalizeGlimmers(localStorage.getItem(STORAGE_KEYS.GLIMMERS) || '48');
             document.getElementById('todayGlimmerNum').textContent = glimmerCount;
 
             document.getElementById('chkChime').checked = prefs.chimeEnabled;
@@ -2345,3 +2452,4 @@
     </script>
 </body>
 </html>
+
