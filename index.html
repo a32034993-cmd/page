@@ -364,7 +364,7 @@
             <nav class="hidden md:flex items-center gap-1 p-1 rounded-full glass-subtle">
                 <button data-tab="focus" onclick="switchTab('focus')" class="nav-pill px-4 py-1.5 rounded-full text-xs font-medium tracking-wide transition-all">專注書房</button>
                 <button data-tab="progress" onclick="switchTab('progress')" class="nav-pill px-4 py-1.5 rounded-full text-xs font-medium tracking-wide transition-all">數據與週報</button>
-                <button data-tab="settings" onclick="switchTab('settings')" class="nav-pill px-4 py-1.5 rounded-full text-xs font-medium tracking-wide transition-all">AI 後端與設定</button>
+                <button data-tab="settings" onclick="switchTab('settings')" class="nav-pill px-4 py-1.5 rounded-full text-xs font-medium tracking-wide transition-all">帳戶與助理</button>
             </nav>
 
             <!-- 右側：三主題色點 + 沉浸心流模式 -->
@@ -740,23 +740,21 @@
         </section>
 
         <!-- =================================================================
-             分頁三：AI 後端與設定
+             分頁三：帳戶與助理
         ================================================================== -->
         <section id="tab-settings" class="tab-view hidden space-y-6 max-w-3xl mx-auto">
             <div class="glass-panel rounded-[28px] p-6 space-y-4">
                 <div>
-                    <h2 class="font-serif-luxury text-base font-medium">Google 帳戶與同步</h2>
-                    <p class="text-xs text-[var(--text-secondary)] mt-1">登入後可選擇在自己的裝置間同步專注紀錄。</p>
+                    <h2 class="font-serif-luxury text-base font-medium">Google 帳戶登入</h2>
+                    <p class="text-xs text-[var(--text-secondary)] mt-1">使用 Google 帳戶登入。專注紀錄會保存在此裝置。</p>
                 </div>
                 <div class="flex flex-wrap items-center gap-3">
-                    <button id="cloudSyncBtn" onclick="toggleCloudSync()" class="btn-accent px-4 py-2 rounded-full text-xs font-medium">啟用 Firestore 同步</button>
-                    <span id="cloudSyncStatus" class="text-xs text-[var(--text-muted)]" aria-live="polite">登入後可啟用雲端同步</span>
-                    <span id="firebaseStatus" class="hidden" aria-live="polite">尚未設定</span>
+                    <span id="firebaseStatus" class="text-xs text-[var(--text-muted)]" aria-live="polite">尚未登入</span>
                 </div>
             </div>
             <div class="glass-panel rounded-[28px] p-6 space-y-3">
                 <h2 class="font-serif-luxury text-base font-medium">靜光 AI 助理</h2>
-                <p class="text-sm text-[var(--text-secondary)]">直接在首頁告訴助理你的目標，它會幫你拆解步驟。雲端助理暫時忙碌時，靜光會自動提供可用的專注建議。</p>
+                <p class="text-sm text-[var(--text-secondary)]">直接在首頁告訴助理你的目標，它會幫你拆解步驟。助理會依照你的目標，安排簡單可行的專注步驟。</p>
             </div>
             <!-- 提醒與資料管理 -->
             <div class="glass-panel rounded-[28px] p-6 space-y-4">
@@ -855,8 +853,6 @@
     <script type="module">
         import { initializeApp, getApps } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js';
         import { getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged, setPersistence, browserLocalPersistence } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js';
-        import { getFirestore, doc, getDoc, setDoc, onSnapshot, serverTimestamp } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js';
-        import { getFunctions, httpsCallable } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-functions.js';
 
         const firebaseConfig = {
             apiKey: 'AIzaSyCeJDQ9XbhfKD8_6r1PQgNIaetX3eVY5xA',
@@ -870,130 +866,11 @@
         const FIREBASE_APP_NAME = 'lumina-focus-studio';
         const app = getApps().find(item => item.name === FIREBASE_APP_NAME) || initializeApp(firebaseConfig, FIREBASE_APP_NAME);
         const firebaseAuth = getAuth(app);
-        const db = getFirestore(app, '(default)');
-        const functions = getFunctions(app, 'asia-east1');
-        const generateAI = httpsCallable(functions, 'generateAI', { timeout: 60000 });
         let currentUser = null;
-        let syncEnabled = false;
-        let stopCloudListener = null;
-        let cloudSaveTimer = null;
-        let cloudWriteQueue = Promise.resolve();
         const firebaseStatus = (message, isError = false) => {
             const el = document.getElementById('firebaseStatus');
             if (el) { el.textContent = message; el.classList.toggle('text-red-400', isError); }
-        };
-        const setCloudStatus = (message, isError = false) => {
-            const el = document.getElementById('cloudSyncStatus');
-            if (el) { el.textContent = message; el.classList.toggle('text-red-400', isError); }
-        };
-        function stateRef(uid) { return doc(db, 'users', uid, 'luminaFocus', 'current'); }
-        function captureLocalState() {
-            const currentPrefs = { ...prefs };
-            delete currentPrefs.aiPersonalKey;
-            return JSON.stringify({
-                sessions,
-                prefs: currentPrefs,
-                memo: JSON.parse(localStorage.getItem(STORAGE_KEYS.MEMO) || 'null'),
-                glimmers: glimmerCount
-            });
-        }
-        function applyCloudState(serialized) {
-            let state;
-            try { state = JSON.parse(serialized); }
-            catch { throw new Error('雲端資料格式無效'); }
-            if (!state || !Array.isArray(state.sessions) || !state.prefs || typeof state.prefs !== 'object') {
-                throw new Error('雲端資料內容不完整');
-            }
-            const localPrefs = JSON.parse(localStorage.getItem(STORAGE_KEYS.PREFS) || 'null') || {};
-            state.prefs.aiPersonalKey = localPrefs.aiPersonalKey || '';
-            localStorage.setItem(STORAGE_KEYS.SESSIONS, JSON.stringify(state.sessions));
-            localStorage.setItem(STORAGE_KEYS.PREFS, JSON.stringify(state.prefs));
-            localStorage.setItem(STORAGE_KEYS.MEMO, JSON.stringify(state.memo || { text: '', updatedAt: '' }));
-            localStorage.setItem(STORAGE_KEYS.GLIMMERS, String(Number.isFinite(state.glimmers) ? state.glimmers : 48));
-            location.reload();
-        }
-        function beginCloudSync(reference) {
-            syncEnabled = true;
-            localStorage.setItem('lumina_focus_cloud_sync_uid_v1', currentUser.uid);
-            document.getElementById('cloudSyncBtn').textContent = '暫停 Firestore 同步';
-            if (stopCloudListener) stopCloudListener();
-            stopCloudListener = onSnapshot(reference, snapshotNow => {
-                if (!syncEnabled || !snapshotNow.exists()) return;
-                const cloudPayload = snapshotNow.data().payload;
-                if (cloudPayload && cloudPayload !== captureLocalState()) {
-                    try { applyCloudState(cloudPayload); }
-                    catch (error) { console.warn('Cloud restore failed:', error); setCloudStatus('暫時無法載入雲端資料，請檢查網路後再試。', true); }
-                }
-            }, error => { console.warn('Cloud sync listener failed:', error); setCloudStatus('雲端同步暫時中斷，稍後會再試。', true); });
-            setCloudStatus('Firestore 同步已啟用');
-        }
-        async function writeCloudState() {
-            if (!currentUser || !syncEnabled) return;
-            const serialized = captureLocalState();
-            if (serialized.length > 700000) {
-                setCloudStatus('資料量超過雲端同步上限', true);
-                return;
-            }
-            cloudWriteQueue = cloudWriteQueue.catch(() => {}).then(() => setDoc(stateRef(currentUser.uid), {
-                payload: serialized,
-                updatedAt: serverTimestamp()
-            }));
-            try {
-                await cloudWriteQueue;
-                setCloudStatus(`已同步至 ${currentUser.displayName || currentUser.email || 'Google 帳戶'}`);
-                return true;
-            } catch (error) {
-                console.warn('Cloud save failed:', error);
-                setCloudStatus('同步暫時失敗，資料仍保存在此裝置。', true);
-                return false;
-            }
-        }
-        function queueCloudSave() {
-            if (!currentUser || !syncEnabled) return;
-            clearTimeout(cloudSaveTimer);
-            cloudSaveTimer = setTimeout(writeCloudState, 700);
-        }
-        window.toggleCloudSync = async function() {
-            if (!currentUser) {
-                await window.connectGoogleAccount();
-                return;
-            }
-            if (syncEnabled) {
-                syncEnabled = false;
-                localStorage.removeItem('lumina_focus_cloud_sync_uid_v1');
-                if (stopCloudListener) stopCloudListener();
-                stopCloudListener = null;
-                document.getElementById('cloudSyncBtn').textContent = '啟用 Firestore 同步';
-                setCloudStatus('雲端同步已暫停');
-                return;
-            }
-            try {
-                const reference = stateRef(currentUser.uid);
-                const snapshot = await getDoc(reference);
-                if (snapshot.exists()) {
-                    const useLocal = window.confirm('找到此 Google 帳戶的雲端專注室資料。按「確定」以目前裝置資料更新雲端；按「取消」則載入雲端資料取代本機資料。');
-                    if (useLocal) {
-                        syncEnabled = true;
-                        if (!await writeCloudState()) throw new Error('目前資料未能上傳，請確認 Firestore 規則與網路連線');
-                    } else {
-                        beginCloudSync(reference);
-                        applyCloudState(snapshot.data().payload);
-                        return;
-                    }
-                } else {
-                    const uploadLocal = window.confirm('啟用同步會將此瀏覽器的專注紀錄、偏好與週報備忘上傳至您的私人 Firestore。是否繼續？');
-                    if (!uploadLocal) return;
-                    syncEnabled = true;
-                    if (!await writeCloudState()) throw new Error('目前資料未能上傳，請確認 Firestore 規則與網路連線');
-                }
-                beginCloudSync(reference);
-            } catch (error) {
-                syncEnabled = false;
-                console.warn('Cloud sync setup failed:', error);
-                setCloudStatus('目前無法啟用同步，請稍後再試。', true);
-            }
-        };
-        let googleSignInPending = false;
+        };        let googleSignInPending = false;
         window.connectGoogleAccount = async function() {
             if (googleSignInPending) return;
             googleSignInPending = true;
@@ -1018,47 +895,24 @@
                 if (button) button.disabled = false;
             }
         };
-        window.disconnectGoogleAccount = async function() {
-            try {
-                if (syncEnabled) {
-                    clearTimeout(cloudSaveTimer);
-                    await writeCloudState();
-                }
-                await signOut(firebaseAuth);
-            }
-            catch (error) { firebaseStatus('目前無法登出，請稍後再試。', true); }
-        };
-        window.callFirebaseAI = async function(promptText, expectJson = false) {
-            if (!currentUser) throw new Error('Sign in required');
-            const result = await generateAI({ promptText, expectJson });
-            return result.data;
-        };
-        window.LuminaCloudSync = { queue: queueCloudSave };
         setPersistence(firebaseAuth, browserLocalPersistence).catch(error => { console.warn('Auth persistence setup failed:', error); firebaseStatus('登入狀態暫時無法保存。', true); });
         onAuthStateChanged(firebaseAuth, user => {
             currentUser = user;
             const label = document.getElementById('googleUserLabel');
             const button = document.getElementById('googleAuthBtn');
-            const syncButton = document.getElementById('cloudSyncBtn');
             if (user) {
                 label.textContent = user.displayName || user.email || 'Google 帳戶';
                 button.textContent = '登出';
-                button.onclick = window.disconnectGoogleAccount;
-                firebaseStatus(`已連線：${user.email || user.displayName || 'Google 帳戶'}`);
-                syncButton.disabled = false;
-                setCloudStatus('雲端同步尚未啟用');
-                if (localStorage.getItem('lumina_focus_cloud_sync_uid_v1') === user.uid) beginCloudSync(stateRef(user.uid));
+                button.onclick = async () => {
+                    try { await signOut(firebaseAuth); }
+                    catch (error) { console.warn('Sign out failed:', error); firebaseStatus('目前無法登出，請稍後再試。', true); }
+                };
+                firebaseStatus('已使用 Google 登入');
             } else {
-                if (stopCloudListener) stopCloudListener();
-                stopCloudListener = null;
-                syncEnabled = false;
                 label.textContent = '尚未登入';
                 button.textContent = 'Google 登入';
                 button.onclick = window.connectGoogleAccount;
-                syncButton.disabled = false;
-                syncButton.textContent = '啟用 Firestore 同步';
-                firebaseStatus('Firebase 已設定，尚未登入');
-                setCloudStatus('登入後可啟用雲端同步');
+                firebaseStatus('');
             }
         });
     </script>
@@ -1110,9 +964,6 @@
             masterVol: 80,
             muted: false,
             mixer: { rain: 0, fireplace: 0, brown: 0, waves: 0, breeze: 0, alpha: 0 },
-            aiMode: 'builtin', // 'builtin' | 'proxy' | 'personal'
-            aiProxyUrl: '',
-            aiPersonalKey: ''
         };
 
         let timer = {
@@ -1348,54 +1199,9 @@
         }
 
         // =====================================================================
-        // 3. Gemini AI 統一服務層 (內建 / Proxy / 個人 Key + 無縫智慧降級)
+        // 3. 本機專注助理
         // =====================================================================
-        async function callGeminiAI(promptText, expectJson = false) {
-            if (prefs.aiMode === 'builtin') {
-                try {
-                    const result = await window.callFirebaseAI(promptText, expectJson);
-                    return { ok: true, text: result.text, source: 'Firebase Cloud Function' };
-                } catch (err) {
-                    return { ok: false, error: 'AI 暫時無法連線' };
-                }
-            }
-            const payload = {
-                contents: [{ parts: [{ text: promptText }] }],
-                generationConfig: expectJson ? { responseMimeType: 'application/json' } : {}
-            };
-
-            let url = '';
-            if (prefs.aiMode === 'proxy' && prefs.aiProxyUrl.trim()) {
-                url = prefs.aiProxyUrl.trim();
-            } else {
-                const key = prefs.aiMode === 'personal' ? prefs.aiPersonalKey.trim() : '';
-                url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${key}`;
-            }
-
-            // 指數退避重試 (1s, 2s)
-            const delays = [1000, 2000];
-            for (let attempt = 0; attempt <= delays.length; attempt++) {
-                try {
-                    const res = await fetch(url, {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify(payload)
-                    });
-                    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-                    const data = await res.json();
-                    const text = data?.candidates?.[0]?.content?.parts?.[0]?.text || data?.text;
-                    if (!text) throw new Error('Empty AI response');
-                    return { ok: true, text, source: prefs.aiMode === 'proxy' ? 'Proxy 後端' : 'Gemini AI' };
-                } catch (err) {
-                    if (attempt < delays.length) {
-                        await new Promise(r => setTimeout(r, delays[attempt]));
-                    } else {
-                        console.warn('AI request failed:', err);
-                        return { ok: false, error: 'AI 暫時無法連線' };
-                    }
-                }
-            }
-        }
+        async function callGeminiAI() { return { ok: false }; }
 
         // 場景一：AI 專注規劃師
         window.generateAIPlan = async function() {
@@ -1616,7 +1422,6 @@
             const text = document.getElementById('aiWeeklyMemo').value.trim();
             const payload = { text, updatedAt: new Date().toLocaleString('zh-TW', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) };
             localStorage.setItem(STORAGE_KEYS.MEMO, JSON.stringify(payload));
-            window.LuminaCloudSync?.queue();
             document.getElementById('memoSavedTime').textContent = `已保存於 ${payload.updatedAt}`;
             showToast('已採用並保存為本週行動備忘');
         };
@@ -1924,7 +1729,6 @@
         window.sendStarGlimmer = function() {
             glimmerCount++;
             localStorage.setItem(STORAGE_KEYS.GLIMMERS, String(glimmerCount));
-            window.LuminaCloudSync?.queue();
             document.getElementById('todayGlimmerNum').textContent = glimmerCount;
             const box = document.getElementById('starfieldBox');
             const r = document.createElement('div');
@@ -1971,7 +1775,6 @@
         function saveNewSession(rec) {
             sessions.unshift(rec);
             localStorage.setItem(STORAGE_KEYS.SESSIONS, JSON.stringify(sessions));
-            window.LuminaCloudSync?.queue();
             renderDashboard();
         }
 
@@ -2111,7 +1914,6 @@
             confirmAction('刪除紀錄', '確定要刪除這筆專注紀錄嗎？', () => {
                 sessions = sessions.filter(s => s.id !== id);
                 localStorage.setItem(STORAGE_KEYS.SESSIONS, JSON.stringify(sessions));
-                window.LuminaCloudSync?.queue();
                 renderDashboard();
                 showToast('已刪除該筆紀錄');
             });
@@ -2120,7 +1922,6 @@
         window.resetSampleData = function() {
             sessions = seedSampleSessions();
             localStorage.setItem(STORAGE_KEYS.SESSIONS, JSON.stringify(sessions));
-            window.LuminaCloudSync?.queue();
             renderDashboard();
             showToast('已恢復五日擬真範例資料');
         };
@@ -2128,7 +1929,6 @@
         window.clearAllSessions = function() {
             sessions = [];
             localStorage.setItem(STORAGE_KEYS.SESSIONS, JSON.stringify(sessions));
-            window.LuminaCloudSync?.queue();
             renderDashboard();
             showToast('已清空所有專注紀錄');
         };
@@ -2304,20 +2104,6 @@
             if (tab === 'progress') renderDashboard();
         };
 
-        window.setAIMode = function(mode) {
-            prefs.aiMode = 'builtin';
-            document.querySelectorAll('.ai-mode-btn').forEach(b => {
-                const active = b.dataset.aiMode === mode;
-                b.style.borderColor = active ? 'var(--accent)' : 'var(--border-hairline)';
-                b.style.background = active ? 'var(--accent-soft)' : 'var(--glass-subtle)';
-            });
-            savePrefs();
-        };
-
-        window.saveAISettings = function() {
-            savePrefs();
-        };
-
         window.toggleChimePref = function(checked) {
             prefs.chimeEnabled = checked;
             savePrefs();
@@ -2372,7 +2158,6 @@
 
         function savePrefs() {
             localStorage.setItem(STORAGE_KEYS.PREFS, JSON.stringify(prefs));
-            window.LuminaCloudSync?.queue();
         }
 
         function escapeHtml(s) {
@@ -2409,11 +2194,9 @@
             document.getElementById('chkChime').checked = prefs.chimeEnabled;
             document.getElementById('masterVolSlider').value = prefs.masterVol;
             document.getElementById('masterVolText').textContent = `${prefs.masterVol}%`;
-            prefs.aiMode = 'builtin';
-
             buildWatchDialTicks();
             setTheme(prefs.theme);
-            setAIMode(prefs.aiMode);
+
             switchTab('focus');
             updateModeUI();
             updateTimerUI();
