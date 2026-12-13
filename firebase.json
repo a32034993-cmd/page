@@ -1,7 +1,8 @@
 {
   "firestore": {
-    "database": "(default)",
+    "database": "default",
     "location": "asia-east1",
+    "edition": "enterprise",
     "rules": "firestore.rules",
     "indexes": "firestore.indexes.json"
   }

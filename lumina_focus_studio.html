@@ -869,7 +869,7 @@
         const FIREBASE_APP_NAME = 'lumina-focus-studio';
         const app = getApps().find(item => item.name === FIREBASE_APP_NAME) || initializeApp(firebaseConfig, FIREBASE_APP_NAME);
         const firebaseAuth = getAuth(app);
-        const db = getFirestore(app);
+        const db = getFirestore(app, 'default');
         let currentUser = null;
         let syncEnabled = false;
         let stopCloudListener = null;

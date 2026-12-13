@@ -11,7 +11,7 @@ The GitHub Pages workflow publishes `lumina_focus_studio.html` as the site `inde
 
 ## Firebase setup
 
-Firestore Standard is configured in `firebase.json` for the `(default)` database in `asia-east1` (Taiwan). Deploy database rules and indexes with the `Deploy Firestore` GitHub Actions workflow. Firestore has free daily quotas; usage beyond free quota can incur charges.
+The existing Firestore Enterprise database `default` in `asia-east1` (Taiwan) is configured in `firebase.json`. Deploy database rules and indexes with the `Deploy Firestore` GitHub Actions workflow. Firestore has free daily quotas; usage beyond free quota can incur charges.
 
 ## Google sign-in
 
